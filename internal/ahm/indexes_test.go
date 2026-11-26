@@ -220,6 +220,55 @@ func TestRenderADRIndexGolden(t *testing.T) {
 	assertNotContains(t, index, "003-bad-decision")
 }
 
+// TestIndexSkipsADRIndexWithoutADRRecords pins the ADR index to the presence of
+// at least one ADR record: a project that has none keeps no empty generated
+// table, and creating the first ADR brings the index into being.
+func TestIndexSkipsADRIndexWithoutADRRecords(t *testing.T) {
+	root := t.TempDir()
+	setupAhmRepo(t, root)
+
+	stdout, stderr, code := runCLI(t, "--root", root, "index")
+	if code != 0 {
+		t.Fatalf("index exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+	}
+	adrIndex := filepath.Join(root, "docs", "adr", "index.md")
+	if _, err := os.Stat(adrIndex); !os.IsNotExist(err) {
+		t.Fatalf("index created docs/adr/index.md without any ADRs: err = %v", err)
+	}
+
+	writeADRFile(t, root, "001-first-decision.md", "---\nstatus: accepted\ndate: 2026-09-01\n---\n# First Decision\n\nBody.\n")
+	stdout, stderr, code = runCLI(t, "--root", root, "index")
+	if code != 0 {
+		t.Fatalf("index exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+	}
+	assertFileContainsAll(t, adrIndex,
+		"# ADR Index",
+		"| [ADR-001](001-first-decision.md) | First Decision | accepted | 2026-09-01 |",
+	)
+
+	// Removing the last ADR leaves the generated index untouched, and no index
+	// finding points at it afterward.
+	before := mustRead(t, adrIndex)
+	if err := os.Remove(filepath.Join(root, "docs", "adr", "001-first-decision.md")); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"index", "init", "prime"} {
+		stdout, stderr, code = runCLI(t, "--root", root, command)
+		if code != 0 {
+			t.Fatalf("%s exit code = %d, stdout = %s, stderr = %s", command, code, stdout, stderr)
+		}
+		if got := mustRead(t, adrIndex); got != before {
+			t.Errorf("%s rewrote the leftover ADR index after the last ADR was removed:\n%s", command, got)
+		}
+	}
+	report, _ := validateWorkflowScopedForPaths(root, []string{CheckScopeWorkflow}, workflowPathsFor(root))
+	for _, finding := range append(append([]validationFinding{}, report.Errors...), report.Warnings...) {
+		if strings.HasPrefix(finding.Code, "generated_index_") {
+			t.Errorf("leftover ADR index produced %s: %#v", finding.Code, finding)
+		}
+	}
+}
+
 func TestIndexWritesForReturnsADRCollectionFailures(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, filepath.Join(root, "docs", "adr"), "not a directory\n")
@@ -278,6 +327,9 @@ func TestIndexDryRunReportsOnlyStaleIndexes(t *testing.T) {
 
 	// Install the ahm workflow scaffold.
 	setupAhmRepo(t, root)
+
+	// Create an ADR so the ADR index is one of the generated indexes.
+	writeADRFile(t, root, "001-test-decision.md", "---\nstatus: accepted\ndate: 2026-09-01\n---\n# Test Decision\n\nBody.\n")
 
 	// Create a task so indexes are non-trivial.
 	stdout, stderr, code := cli("task", "create", "Test Task", "--priority", "P1", "--effort", "S")
@@ -362,8 +414,10 @@ func TestIndexSkipsUnchangedFiles(t *testing.T) {
 		return runCLI(t, append([]string{"--root", root}, args...)...)
 	}
 
-	// Install the ahm workflow scaffold and create a task.
+	// Install the ahm workflow scaffold and an ADR, so the ADR index is one of
+	// the generated indexes whose mtime this test watches.
 	setupAhmRepo(t, root)
+	writeADRFile(t, root, "001-test-decision.md", "---\nstatus: accepted\ndate: 2026-09-01\n---\n# Test Decision\n\nBody.\n")
 	stdout, stderr, code := cli("task", "create", "Test Task", "--priority", "P1", "--effort", "S")
 	if code != 0 {
 		t.Errorf("task create exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)

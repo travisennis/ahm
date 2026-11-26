@@ -50,6 +50,12 @@ func TestStatusAndDoctorReportLegacyADRsWithoutFailing(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeADRFile(t, root, "001-legacy-decision.md", "# ADR 001: Legacy Decision\n\n**Status:** Accepted\n**Date:** 2026-06-01\n\n## Context\n\nBody.\n")
+	// Regenerate the ADR index now that an ADR exists, so the legacy-format
+	// warning is the only finding this test exercises.
+	indexer := app{opts: options{root: root}, out: &strings.Builder{}}
+	if err := indexer.writeIndexes(); err != nil {
+		t.Fatal(err)
+	}
 
 	var statusOut strings.Builder
 	a := app{opts: options{root: root, json: true}, out: &statusOut}

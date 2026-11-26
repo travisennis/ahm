@@ -71,8 +71,11 @@ See ADR 018.
 Supported record mutations (`ahm task` lifecycle and metadata commands, and
 `ahm index` after hand edits to records) write task records and their generated
 indexes to the resolved records root. ADR records and `docs/adr/index.md`
-remain in the project root. `store migrate` is the only command that moves task
-records between the two records roots.
+remain in the project root. The ADR index is generated only when `docs/adr/`
+holds at least one ADR record, so `ahm` creates no empty generated table for a
+project with none; an index left from an earlier ADR set is neither rewritten,
+validated, nor deleted once the last ADR is removed. `store migrate` is the only
+command that moves task records between the two records roots.
 
 `ahm` writes `.ahm/config.json` with repository-scoped workflow settings. The
 file is hand-edited: `ahm` deliberately has no `config` command, and
@@ -291,8 +294,9 @@ for using `ahm` commands.
 The ownership categories are:
 
 1. **Generated indexes** (the task index and its bucket indexes under the
-   resolved records root, plus `docs/adr/index.md`) — owned by
-   `ahm`. Do not edit by hand. Update source records and run `ahm index`.
+   resolved records root, plus `docs/adr/index.md` when at least one ADR record
+   exists) — owned by `ahm`. Do not edit by hand. Update source records and run
+   `ahm index`.
 
 2. **Workflow procedures** — project-owned. `ahm` emits no procedure text:
    task, ADR, and planning practice lives in the project's own prose under
@@ -341,8 +345,9 @@ report the home store's error-tier `task_records_in_project` finding when a
 task record remains under `.ahm/tasks/` while `tasks_location` is `home`, and
 `store_dir_unreadable` when the resolved store records directory is missing or
 unreadable. Link discovery uses the current record root for tasks plus ADR
-source files and the generated ADR index under `docs/adr/`; it does not scan
-general project documentation or project-owned agent instructions.
+source files and, when ADR records exist, the generated ADR index under
+`docs/adr/`; it does not scan general project documentation or project-owned
+agent instructions.
 Duplicate task IDs are error-tier findings that name every conflicting path and
 require manual removal or renaming; task-record mutation commands refuse to
 operate on an affected ID until the conflict is resolved. Read-only list and
@@ -384,9 +389,9 @@ active; only the reported findings change.
 ADR validation is part of the `workflow` scope. `ahm` reports malformed ADR
 records, invalid constrained-MADR statuses, filename/metadata ID mismatches,
 duplicate ADR IDs, supersession statuses that point at missing ADRs, and stale
-`docs/adr/index.md` content. Legacy bold-metadata ADR files are warning-tier
-findings that say to convert them to MADR front matter by hand; they do not
-make `status` or `doctor` fail.
+`docs/adr/index.md` content when ADR records exist. Legacy bold-metadata ADR
+files are warning-tier findings that say to convert them to MADR front matter
+by hand; they do not make `status` or `doctor` fail.
 
 ## File Format
 
@@ -565,8 +570,9 @@ store write from `task create` cannot deadlock with another project's
 
 ### Generated Index Write Semantics
 
-`ahm index` writes its 5 generated index files sequentially in sorted path
-order. There is no cross-file atomicity: if a mid-batch write fails, earlier
+`ahm index` writes its generated index files sequentially in sorted path order:
+the four task indexes, plus `docs/adr/index.md` when at least one ADR record
+exists. There is no cross-file atomicity: if a mid-batch write fails, earlier
 files in the batch have already been updated, the failed file remains stale,
 and later files are not written. This leaves a temporarily inconsistent index
 state that self-heals on the next successful `ahm index` run. The individual

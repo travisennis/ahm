@@ -146,7 +146,9 @@ These commands update only front matter and managed body references (supersessio
 
 ## Generated Index
 
-`docs/adr/index.md` is a generated table of all ADRs with their current status and date. It is owned by `ahm` and must not be edited by hand. After manual ADR changes (creating by hand, editing front matter directly), regenerate it with:
+`docs/adr/index.md` is a generated table of all ADRs with their current status and date. It is owned by `ahm` and must not be edited by hand. `ahm` creates the index only when `docs/adr/` holds at least one ADR record. An index left by an earlier release, or by ADRs that have since been removed, is neither rewritten nor deleted; delete it in the same change so the project does not keep a table describing records that no longer exist.
+
+After manual ADR changes (creating by hand, editing front matter directly), regenerate the index with:
 
 ```bash
 ahm index

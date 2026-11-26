@@ -151,8 +151,9 @@ and cross-references the replacement. Regenerates indexes.
 
 ### `prime`
 
-Regenerates all generated indexes, runs workflow validation, and prints a
-live repository briefing. The entry point for agent sessions.
+Regenerates the generated indexes, runs workflow validation, and prints a
+live repository briefing. The ADR index is regenerated only when ADR records
+exist. The entry point for agent sessions.
 
 **Guarantees:**
 
@@ -241,6 +242,9 @@ is present.
   generated task indexes and the records lock in `project` mode, and only the
   temp-file pattern in `home` mode, where the task indexes and the lock live in
   the store.
+- Generates `docs/adr/index.md` only when `docs/adr/` holds at least one ADR
+  record, so a project with no ADRs is installed without creating an empty ADR
+  index. An index left by an earlier release is left untouched.
 - There is no `--tasks-project` flag. A new repository that wants its records in
   the project runs `ahm store migrate --to project`, which writes the mode and
   needs no preceding `ahm init`.
@@ -465,11 +469,12 @@ store. It is the only command that moves a record between the two layouts;
   file, and temp files; the committed `.ahm/.gitignore` keeps only the `*.tmp`
   pattern in home mode, because the atomic rewrite of `config.json` is the one
   ahm write that stays in the project.
-- Generated indexes are regenerated on the destination side, the committed ADR
-  index stays under the project root, and the source's generated task indexes
-  and the empty records tree they leave are removed with the records. Those
-  removals happen before the committed `.gitignore` stops ignoring them; a run
-  that finds nothing to move but such leftovers still removes them.
+- Generated indexes are regenerated on the destination side; the committed
+  ADR index stays under the project root when the project has ADR records, and
+  the source's generated task indexes and the empty records tree they leave are
+  removed with the records. Those removals happen before the committed
+  `.gitignore` stops ignoring them; a run that finds nothing to move but such
+  leftovers still removes them.
 - The store's task ID marks are initialized from the records present, so a
   record deleted after the move cannot have its number or letter reissued.
 - The move is recorded in the store registry entry as `migrated_from`, naming
@@ -516,7 +521,10 @@ store. It is the only command that moves a record between the two layouts;
 
 ### `index`
 
-Regenerates all generated indexes from source records. Also removes stale
+Regenerates all generated indexes from source records: the task index and its
+bucket indexes, plus `docs/adr/index.md` when `docs/adr/` holds at least one
+ADR record. With no ADR records, `ahm` creates no ADR index and leaves any
+existing one untouched. Also removes stale
 `.tmp` files older than five minutes from the project's `.ahm/` state
 directory and, in home mode, the store project's state directory, including
 leftovers from an interrupted write; a cleanup failure warns instead of

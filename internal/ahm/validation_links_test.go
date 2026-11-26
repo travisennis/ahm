@@ -171,6 +171,8 @@ func TestValidateManagedRecordLinksByFamily(t *testing.T) {
 func TestValidateManagedRecordLinksIncludesGeneratedIndexes(t *testing.T) {
 	root := t.TempDir()
 	setupAhmRepo(t, root)
+	// The ADR index is link-checked only while ADR records exist.
+	writeADRFile(t, root, "001-baseline.md", "---\nstatus: accepted\ndate: 2026-06-01\n---\n# Baseline\n\nBody.\n")
 	paths := workflowPathsFor(root)
 	indexes := []string{
 		filepath.Join(root, filepath.FromSlash(paths.recordsRel()), "index.md"),
@@ -195,6 +197,23 @@ func TestValidateManagedRecordLinksIncludesGeneratedIndexes(t *testing.T) {
 	}
 	if len(got) != len(indexes) {
 		t.Errorf("generated-index finding paths = %#v, want exactly %d", got, len(indexes))
+	}
+}
+
+// TestValidateLinksIgnoresOrphanedADRIndexWithoutADRRecords covers an index left
+// behind after the last ADR was removed: ahm no longer manages it, so its links
+// are not validated even though the file still exists.
+func TestValidateLinksIgnoresOrphanedADRIndexWithoutADRRecords(t *testing.T) {
+	root := t.TempDir()
+	setupAhmRepo(t, root)
+	paths := workflowPathsFor(root)
+	writeFile(t, paths.adrIndexPath(), "# ADR Index\n\n| [ADR-001](001-removed.md) | Removed | accepted | 2026-06-01 |\n")
+
+	report, _ := validateWorkflowScopedForPaths(root, []string{CheckScopeLinks}, paths)
+	for _, finding := range report.Warnings {
+		if finding.Code == "markdown_link_missing" {
+			t.Errorf("orphaned ADR index was link-validated: %#v", finding)
+		}
 	}
 }
 

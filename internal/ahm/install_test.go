@@ -88,10 +88,13 @@ func TestFreshInitDefaultsToTheHomeStore(t *testing.T) {
 		"indexes:",
 		"  store:tasks/index.md",
 		"  store:tasks/active/index.md",
-		"  docs/adr/index.md",
 	)
 	assertNotContains(t, stdout, "AGENTS.md", ".agents/TASKS.md")
 	assertNotContains(t, stdout, ".ahm/.tasks", ".ahm/.research", ".ahm/exec-plans")
+	// With no ADR records there is no generated ADR index to create.
+	if _, err := os.Stat(filepath.Join(root, "docs", "adr", "index.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("init created docs/adr/index.md without any ADRs: %v", err)
+	}
 
 	config := mustRead(t, filepath.Join(root, ".ahm", "config.json"))
 	assertContainsAll(t, config, `"tasks_location": "home"`, `"strict_acceptance": false`, `"files": {}`)
@@ -186,9 +189,12 @@ func TestInitOnExistingConfigurationKeepsTheProjectLayout(t *testing.T) {
 		"indexes:",
 		"  .ahm/tasks/index.md",
 		"  .ahm/tasks/active/index.md",
-		"  docs/adr/index.md",
 	)
 	assertNotContains(t, stdout, "store:")
+	// A project with no ADR records is installed without creating an ADR index.
+	if _, err := os.Stat(filepath.Join(root, "docs", "adr", "index.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("project-mode init created docs/adr/index.md without any ADRs: %v", err)
+	}
 	if got := mustRead(t, configPath); got != before {
 		t.Errorf("init rewrote a configuration that predates the store:\nbefore: %s\nafter:  %s", before, got)
 	}
@@ -196,6 +202,17 @@ func TestInitOnExistingConfigurationKeepsTheProjectLayout(t *testing.T) {
 	if gitignore != string(recordsGitignoreContent()) {
 		t.Errorf(".ahm/.gitignore = %q, want the managed content", gitignore)
 	}
+
+	// Once an ADR record exists, the next init creates and reports the ADR
+	// index.
+	writeADRFile(t, root, "001-first-decision.md", "---\nstatus: accepted\ndate: 2026-09-01\n---\n# First Decision\n\nBody.\n")
+	stdout, stderr, code = runCLI(t, "--root", root, "init")
+	if code != 0 {
+		t.Fatalf("second init exit code = %d, stderr = %s", code, stderr)
+	}
+	assertContainsAll(t, stdout, "indexes:", "  docs/adr/index.md")
+	assertFileContainsAll(t, filepath.Join(root, "docs", "adr", "index.md"),
+		"# ADR Index", "ADR-001", "First Decision")
 
 	stdout, stderr, code = runCLI(t, "--root", root, "task", "create", "Project task")
 	if code != 0 || strings.TrimSpace(stdout) != "001" {

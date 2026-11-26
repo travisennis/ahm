@@ -767,9 +767,10 @@ func (a *app) removeSourceIndexes(from workflowPaths, report *storeMigrateReport
 }
 
 // regenerateMigratedIndexes regenerates the destination's generated indexes:
-// its task indexes and the ADR index, which lives in the project in both
-// layouts. Post-mutation findings are emitted so a record that fails to parse or
-// a dependency that no longer resolves is reported by the move that exposed it.
+// its task indexes and, when the project has ADR records, the ADR index, which
+// lives in the project in both layouts. Post-mutation findings are emitted so a
+// record that fails to parse or a dependency that no longer resolves is reported
+// by the move that exposed it.
 func (a *app) regenerateMigratedIndexes(to workflowPaths, report *storeMigrateReport) error {
 	tasks, taskErr := a.getTasks()
 	if taskErr != nil {

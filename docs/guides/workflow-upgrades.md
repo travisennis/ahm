@@ -22,7 +22,10 @@ from what ahm owns, so an up-to-date repository is left completely untouched.
   stale hashes and never creates, inspects, overwrites, or removes the files.
 - `AGENTS.md` is project-owned. `ahm` never creates, overwrites, or removes it,
   even with `--force`.
-- Generated indexes are regenerated.
+- Generated indexes are regenerated. The ADR index is written only while
+  `docs/adr/` holds at least one ADR record: a repository that already has an
+  empty or orphaned `docs/adr/index.md` keeps it unchanged, so delete the file
+  and commit the deletion.
 - `--dry-run` previews every write without touching the filesystem.
 
 See [the workflow specification](../references/workflow-spec.md) for the

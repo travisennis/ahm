@@ -143,6 +143,9 @@ func assertStoreAbsent(t *testing.T, home string) {
 func TestStoreMigrateToHomeMovesTheRecords(t *testing.T) {
 	home := setStoreHome(t)
 	root := migratedProject(t)
+	// Give the project an ADR so the migration has a committed ADR index to
+	// leave in place; the next task mutation regenerates it.
+	writeADRFile(t, root, "001-first-decision.md", "---\nstatus: accepted\ndate: 2026-09-01\n---\n# First Decision\n\nBody.\n")
 	if _, stderr, code := runCLI(t, "--root", root, "task", "create", "Second"); code != 0 {
 		t.Fatalf("task create: %s", stderr)
 	}
@@ -185,9 +188,7 @@ func TestStoreMigrateToHomeMovesTheRecords(t *testing.T) {
 
 	// The ADR index stays committed in the project, and the task indexes moved
 	// into the store.
-	if _, err := os.Stat(filepath.Join(root, "docs", "adr", "index.md")); err != nil {
-		t.Errorf("the move removed the committed ADR index: %v", err)
-	}
+	assertFileContainsAll(t, filepath.Join(root, "docs", "adr", "index.md"), "ADR-001", "First Decision")
 	store, err := resolveStore(root)
 	if err != nil {
 		t.Fatal(err)
@@ -286,6 +287,10 @@ func TestStoreMigrateRoundTripRestoresTheProjectLayout(t *testing.T) {
 	assertFileContainsAll(t, filepath.Join(root, ".ahm", "tasks", "active", "001.md"), "title: First")
 	assertFileContainsAll(t, filepath.Join(root, ".ahm", "tasks", "active", "002.md"), "title: Second")
 	assertFileContainsAll(t, filepath.Join(root, ".ahm", "config.json"), `"tasks_location": "project"`)
+	// No ADR records exist, so the moves create no ADR index.
+	if _, err := os.Stat(filepath.Join(root, "docs", "adr", "index.md")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("migration created docs/adr/index.md without any ADRs: %v", err)
+	}
 	assertFileContainsAll(t, filepath.Join(root, ".ahm", ".gitignore"),
 		"tasks/index.md", "tasks/*/index.md", ".lock/", "*.tmp")
 	assertFileContainsAll(t, filepath.Join(home, storeRegistryFileName), `"migrated_from": "home"`)

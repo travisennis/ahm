@@ -84,8 +84,9 @@ func workflowMarkdownFilesForPaths(root string, resolved workflowPaths) []string
 			add(filepath.Join(dir, entry.Name()))
 		}
 	}
-	if adrPaths, err := adrFilePaths(root); err == nil {
-		for _, path := range adrPaths {
+	adrFiles, adrErr := adrFilePaths(root)
+	if adrErr == nil {
+		for _, path := range adrFiles {
 			add(path)
 		}
 	}
@@ -94,7 +95,11 @@ func workflowMarkdownFilesForPaths(root string, resolved workflowPaths) []string
 		filepath.Join(resolved.tasksBucketDir("active"), "index.md"),
 		filepath.Join(resolved.tasksBucketDir("completed"), "index.md"),
 		filepath.Join(resolved.tasksBucketDir("cancelled"), "index.md"),
-		resolved.adrIndexPath(),
+	}
+	// The ADR index is a managed artifact only while ADR records exist; an index
+	// left after the last ADR is removed is neither rewritten nor validated.
+	if len(adrFiles) > 0 {
+		indexPaths = append(indexPaths, resolved.adrIndexPath())
 	}
 	for _, path := range indexPaths {
 		if info, err := os.Stat(path); err == nil && !info.IsDir() {

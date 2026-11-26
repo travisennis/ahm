@@ -161,11 +161,14 @@ func TestHomeModeKeepsTaskRecordsInTheStore(t *testing.T) {
 		"directories:\n  store:tasks/active\n  store:tasks/completed\n  store:tasks/cancelled\n  docs/adr\n",
 		"indexes:",
 		"  store:tasks/index.md",
-		"  docs/adr/index.md",
 	)
 	projectRecords := filepath.Join(root, ".ahm", "tasks")
 	if _, err := os.Stat(projectRecords); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("home-mode init created %s: %v", projectRecords, err)
+	}
+	// No ADR records exist, so there is no ADR index to generate.
+	if _, err := os.Stat(filepath.Join(root, "docs", "adr", "index.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("home-mode init created docs/adr/index.md without any ADRs: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(home, storeProjectsDirName)); err != nil {
 		t.Errorf("home-mode init did not create the store project directory: %v", err)

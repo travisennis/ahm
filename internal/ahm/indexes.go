@@ -120,11 +120,17 @@ func indexWritesForPaths(root string, tasks []Task, paths workflowPaths, cache *
 	if paths.isRecordsOnly() {
 		return writes, nil
 	}
+	// The ADR index is generated only once at least one ADR record exists. A
+	// project that has not written an ADR yet keeps no empty generated table,
+	// and an existing index is left untouched when the last ADR is removed
+	// rather than rewritten or deleted.
 	adrs, adrErr := cache.adrList(root)
 	if adrErr != nil && len(adrs) == 0 {
 		return nil, adrErr
 	}
-	writes[paths.adrIndexPath()] = renderADRIndex(adrs)
+	if len(adrs) > 0 {
+		writes[paths.adrIndexPath()] = renderADRIndex(adrs)
+	}
 	if adrErr != nil {
 		return writes, fmt.Errorf("some ADR files could not be parsed and were skipped: %w", adrErr)
 	}
