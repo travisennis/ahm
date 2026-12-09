@@ -59,7 +59,26 @@ Use the next available three-digit number and a short kebab-case title:
 docs/adr/NNN-short-decision-title.md
 ```
 
-`ahm adr create` allocates IDs automatically from the highest existing ADR number.
+`ahm adr create` allocates IDs automatically from the highest existing ADR
+number in the current checkout. `ahm adr next` prints the same allocation
+without writing. Two flags extend it for repositories that work in parallel
+or reserve numbers in prose:
+
+- `--all-worktrees` reads ADR filenames across `git worktree list --porcelain`
+  and allocates above every readable worktree. A missing or unreadable
+  worktree warns and is skipped.
+- `--min N` raises the floor: the ID is `max(current max + 1, N)`. A floor at
+  or below the current maximum is a no-op, not an override.
+
+If the selected ID is already claimed in the scanned scope, `adr create` fails
+before writing and names the existing file. This applies to the default
+allocation too: a malformed file that begins with the selected number still
+reserves it. Rename or remove the claimed file, or rerun with a higher `--min`.
+`ahm` does not read worklog or initiative prose; a project wrapper computes the
+reserved high-water mark and passes `--min`.
+
+The numbering space is three digits. Allocation fails when the next number
+would exceed `999` rather than writing a four-digit filename.
 
 Keep existing numbers stable. Do not renumber ADRs after they are created or referenced.
 
@@ -133,7 +152,8 @@ All ADR management commands operate on the `docs/adr/` directory and regenerate 
 
 | Command | Purpose |
 | ------- | ------- |
-| `ahm adr create <title> [flags]` | Create a new MADR ADR. Flags: `--status`, `--description`, `--body-file`, `--decision-makers`. |
+| `ahm adr create <title> [flags]` | Create a new MADR ADR. Flags: `--status`, `--description`, `--body-file`, `--decision-makers`, `--all-worktrees`, `--min`. |
+| `ahm adr next [--all-worktrees] [--min N]` | Print the ID `adr create` would allocate, without writing. |
 | `ahm adr list [--status <value>]` | List ADRs, optionally filtered by status. |
 | `ahm adr show <id>` | Show a single ADR. Accepts `9`, `009`, or `009-madr-slug`. |
 | `ahm adr accept <id>` | Set status to `accepted`. Only from `proposed`. |

@@ -83,6 +83,18 @@ own, and it never writes `status` or `depends_on`. `--add-label` accepts only
 labels some record already carries (see `task labels`); a new label enters
 through `task create --labels`.
 
+`ahm adr next [--all-worktrees] [--min N]` previews the ID `ahm adr create`
+would allocate, and `create` accepts the same allocation flags. The default is
+still the next number in the current checkout. `--all-worktrees` reads ADR
+filenames from every linked Git worktree and warns once for each missing or
+unreadable worktree. `--min N` raises the floor as
+`max(current max + 1, N)`, so a project wrapper can pass a number reserved in
+project prose without `ahm` reading that prose. A selected ID already claimed
+in the scanned scope is refused before writing. Text output of `adr next` is
+only the zero-padded ID; `--json` and `--plain` report `id`, `max_existing`,
+`source`, and warnings. See the
+[commands reference](references/cli/commands.md#adr-next-flags).
+
 The lifecycle verbs (`task accept`, `task start`, `task complete`,
 `task cancel`, `task reopen`, `task block`, `task unblock`) apply only from the
 statuses their contract accepts. A verb invoked when the task already holds its

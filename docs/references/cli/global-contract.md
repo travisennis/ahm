@@ -245,3 +245,7 @@ mode:
 - Task status transitions print `<id> -> <status>`; if the task already has the target status, prints `<id> already <status>` instead and skips writing.
 - Dependency updates print `<id> depends_on: <dependencies>`; if the dependency is already present (add) or absent (remove), prints `<id> already depends on <dep>` or `<id> does not depend on <dep>` instead and skips writing.
 - Dependency tree and cycle commands print tree/path text.
+
+`adr next` follows the output-mode contract instead: text mode prints only the
+zero-padded ID, while `--json` and `--plain` emit the allocation object with
+`id`, `max_existing`, `source`, and `warnings`. Warnings always go to stderr.

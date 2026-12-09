@@ -300,13 +300,33 @@ func TestResolveADR(t *testing.T) {
 	})
 }
 
-func TestNextADRID(t *testing.T) {
+func TestAllocateADRIDCountsFilenames(t *testing.T) {
 	root := t.TempDir()
 	writeADRFile(t, root, "001-existing.md", "not parseable but filename counts\n")
 	writeADRFile(t, root, "015-skipped-malformed.md", "---\nstatus: accepted\n")
-	got := nextADRID([]ADR{{ID: "009"}, {ID: "010"}}, root)
-	if got != "016" {
-		t.Errorf("nextADRID = %q, want 016", got)
+	alloc, err := allocateADRID(root, false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alloc.ID != "016" || alloc.MaxExisting != 15 || alloc.Source != "current" {
+		t.Errorf("allocateADRID = %#v, want id 016, max 15, source current", alloc)
+	}
+}
+
+func TestSameDirectoryResolvesSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+	if !sameDirectory(dir, link) {
+		t.Errorf("sameDirectory(%q, %q) = false, want true", dir, link)
+	}
+	if !sameDirectory(dir, filepath.Join(dir, ".")) {
+		t.Errorf("sameDirectory did not ignore a redundant path segment")
+	}
+	if sameDirectory(dir, t.TempDir()) {
+		t.Errorf("sameDirectory reported two different directories as equal")
 	}
 }
 

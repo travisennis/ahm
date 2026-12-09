@@ -254,24 +254,148 @@ func resolveADR(pattern string, adrs []ADR) (ADR, error) {
 	return ADR{}, fmt.Errorf("ADR %q not found", pattern)
 }
 
-func nextADRID(adrs []ADR, root string) string {
-	maxID := 0
-	for _, adr := range adrs {
-		n, err := strconv.Atoi(adr.ID)
-		if err == nil && n > maxID {
-			maxID = n
-		}
-	}
+// adrAllocation is the shared result of ADR ID allocation. Source names the
+// evidence that set the maximum the ID follows: "current", "min", or the path
+// of a linked worktree. ConflictPath is set when the selected ID is already
+// claimed by a file in the scanned scope, even one whose name is malformed.
+// ConflictInCurrent reports whether that file is in the command's own checkout.
+type adrAllocation struct {
+	ID                string
+	MaxExisting       int
+	Source            string
+	Warnings          []string
+	ConflictPath      string
+	ConflictInCurrent bool
+}
+
+// allocateADRID computes the next ADR ID. The default allocation reads only
+// the current checkout's docs/adr filenames, which is the behavior adr create
+// has always had. With allWorktrees it also reads every checkout Git lists,
+// warning once for a worktree it cannot read. floor raises the result when it
+// is above the next number; it never lowers the allocation below an existing
+// record. The allocator writes nothing and takes no lock.
+func allocateADRID(root string, allWorktrees bool, floor int) (adrAllocation, error) {
+	alloc := adrAllocation{Source: "current", Warnings: []string{}}
 	files, err := adrFilePaths(root)
-	if err == nil {
-		for _, path := range files {
-			n, _, ok := splitADRFileName(path)
-			if ok && n > maxID {
-				maxID = n
+	if err != nil {
+		return adrAllocation{}, err
+	}
+	checkouts := [][]string{files}
+	alloc.MaxExisting = maxADRID(files)
+
+	if allWorktrees {
+		if !hasGitMetadata(root) {
+			return adrAllocation{}, fmt.Errorf("--all-worktrees requires a Git repository, and %s has no .git", filepath.ToSlash(root))
+		}
+		worktrees, err := gitWorktreePaths(root)
+		if err != nil {
+			return adrAllocation{}, fmt.Errorf("listing Git worktrees for ADR allocation: %w", err)
+		}
+		for _, worktree := range worktrees {
+			if sameDirectory(worktree, root) {
+				continue
+			}
+			info, err := os.Stat(worktree)
+			if err != nil {
+				alloc.Warnings = append(alloc.Warnings, fmt.Sprintf("skipping worktree %s: %v", filepath.ToSlash(worktree), err))
+				continue
+			}
+			if !info.IsDir() {
+				alloc.Warnings = append(alloc.Warnings, fmt.Sprintf("skipping worktree %s: not a directory", filepath.ToSlash(worktree)))
+				continue
+			}
+			files, err := adrFilePaths(worktree)
+			if err != nil {
+				alloc.Warnings = append(alloc.Warnings, fmt.Sprintf("skipping worktree %s: %v", filepath.ToSlash(worktree), err))
+				continue
+			}
+			checkouts = append(checkouts, files)
+			if maxID := maxADRID(files); maxID > alloc.MaxExisting {
+				alloc.MaxExisting = maxID
+				alloc.Source = filepath.ToSlash(worktree)
 			}
 		}
 	}
-	return fmt.Sprintf("%03d", maxID+1)
+
+	next := alloc.MaxExisting + 1
+	if floor > next {
+		next = floor
+		alloc.Source = "min"
+	}
+	if next > 999 {
+		return alloc, fmt.Errorf("ADR numbering space is exhausted: the next ID would be %d, but ADR filenames use three digits (000-999)", next)
+	}
+	alloc.ID = fmt.Sprintf("%03d", next)
+	for i, files := range checkouts {
+		if path, ok := adrFileWithID(files, next); ok {
+			alloc.ConflictPath = path
+			alloc.ConflictInCurrent = i == 0
+			break
+		}
+	}
+	return alloc, nil
+}
+
+// maxADRID returns the highest number a valid ADR filename in files claims.
+func maxADRID(files []string) int {
+	maxID := 0
+	for _, path := range files {
+		if n, _, ok := splitADRFileName(path); ok && n > maxID {
+			maxID = n
+		}
+	}
+	return maxID
+}
+
+// adrFileWithID finds a file in one checkout that claims id. It accepts a
+// malformed filename that still begins with the three-digit ID, because such a
+// file reserves the number even though the allocator cannot parse it as an ADR.
+func adrFileWithID(files []string, id int) (string, bool) {
+	for _, path := range files {
+		if n, ok := adrFileNameID(path); ok && n == id {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+// adrFileNameID reads the three-digit number a file claims, whether or not the
+// rest of the name is a valid ADR slug. A filename that does not begin with
+// three digits followed by a separator is not an ADR number claim.
+func adrFileNameID(path string) (int, bool) {
+	base := strings.TrimSuffix(filepath.Base(path), ".md")
+	if len(base) < 3 {
+		return 0, false
+	}
+	for _, r := range base[:3] {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+	}
+	if len(base) > 3 {
+		switch base[3] {
+		case '-', '_', ' ', '.':
+		default:
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(base[:3])
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// sameDirectory reports whether two paths name the same directory. Git may
+// report a worktree path through a symlinked spelling (macOS /var reaches
+// /private/var), so a literal comparison falls back to resolving both.
+func sameDirectory(a string, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	resolvedA, errA := resolveProjectPath(a)
+	resolvedB, errB := resolveProjectPath(b)
+	return errA == nil && errB == nil && resolvedA == resolvedB
 }
 
 func validADRStatus(status string) bool {

@@ -53,7 +53,7 @@ location map; this section describes what each group does.
 | Entrypoint | `cmd/ahm/main.go` | Binary entrypoint. |
 | CLI wiring | `internal/ahm/cli.go` | Cobra root command, global flags, command registration. |
 | Root detection | `internal/ahm/root.go` | Repository root discovery from `.git` or `.ahm/config.json`, and refusal of the retired `.agents/ahm.json` layout. |
-| Infrastructure | `internal/ahm/lock.go`, `write.go`, `fsync_unix.go`, `fsync_windows.go`, `git.go`, `identity.go`, `store.go`, `path.go`, `output.go`, `workflow_paths.go`, `recordcache.go`, `metadatacache.go`, `markdown_sections.go` | Atomic writes, write containment, and their directory sync, repo-local locks, Git environment isolation and remote reads, project identity derivation and home-store resolution, path helpers, shared output emitters, resolution of the project and records roots, per-command record and configuration read reuse, and Markdown heading-section lookup. |
+| Infrastructure | `internal/ahm/lock.go`, `write.go`, `fsync_unix.go`, `fsync_windows.go`, `git.go`, `identity.go`, `store.go`, `path.go`, `output.go`, `workflow_paths.go`, `recordcache.go`, `metadatacache.go`, `markdown_sections.go` | Atomic writes, write containment, and their directory sync, repo-local locks, Git environment isolation, remote and worktree reads, project identity derivation and home-store resolution, path helpers, shared output emitters, resolution of the project and records roots, per-command record and configuration read reuse, and Markdown heading-section lookup. |
 | Store migration | `internal/ahm/store_migrate.go` | `store migrate`, the one command that moves task records between the project and the store: the resumable read-write-remove move, the precondition reads that precede it, the destination-key, divergent-record, and uncommitted-change refusals, and the configuration, `.gitignore`, index, task ID mark, and registry writes the move owes. |
 | Store registry | `internal/ahm/store_unregister.go` | `store unregister`: the whole-entry and single-path registry removals, the read-modify-write under the store-state lock, and the report the change prints. It edits the registry mapping only, never a record or a store directory. |
 | Store listing | `internal/ahm/store_list.go` | `store list`: the read-only registry inventory — each project's store directory, recorded paths with existence marks, and record counts read from its buckets — and the text, JSON, and plain report it prints. It takes no lock, writes nothing, and needs no project root. |
@@ -202,6 +202,12 @@ location map; this section describes what each group does.
 - Ahm-owned Git subprocesses use an explicit repository root and ignore
   inherited Git repository-location variables that could redirect metadata,
   the worktree, or the index. ADR 018 defines this boundary.
+- ADR ID allocation reads filenames from the current checkout. With
+  `--all-worktrees` it reads each checkout named by `git worktree list
+  --porcelain` through the same read-only Git boundary, and `--min` supplies a
+  floor a project wrapper computes. The allocator never reads project prose,
+  writes no files, and takes no lock; `adr create` performs the conflict check
+  and write under the record lock.
 - Command handlers should stay thin: parse args, validate boundaries, delegate
   to focused helpers, then emit output.
 - File-format parsers should validate at the boundary and return explicit

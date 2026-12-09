@@ -1,6 +1,7 @@
 package ahm
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -250,6 +251,401 @@ func TestADRCreateErrors(t *testing.T) {
 	if !strings.Contains(stderr, "is empty") {
 		t.Errorf("stderr = %q, want empty body error", stderr)
 	}
+}
+
+func TestADRNextMatchesCreateAllocation(t *testing.T) {
+	root := projectRoot(t)
+	writeADRRecord(t, root, "001-first.md", "001")
+	writeADRRecord(t, root, "002-second.md", "002")
+	before := snapshotTree(t, root)
+
+	stdout, stderr, code := runCLI(t, "--root", root, "adr", "next")
+	if code != 0 || strings.TrimSpace(stdout) != "003" {
+		t.Fatalf("adr next stdout = %q, stderr = %q, code = %d, want 003", stdout, stderr, code)
+	}
+	if strings.TrimSpace(stderr) != "" {
+		t.Errorf("adr next stderr = %q, want empty", stderr)
+	}
+	assertTreeUnchanged(t, root, before)
+
+	stdout, stderr, code = runCLI(t, "--root", root, "--plain", "adr", "next")
+	if code != 0 {
+		t.Fatalf("plain adr next exit code = %d, stderr = %s", code, stderr)
+	}
+	if got := strings.TrimSpace(stdout); got != `{"id":"003","max_existing":2,"source":"current","warnings":[]}` {
+		t.Errorf("plain adr next = %q", got)
+	}
+
+	stdout, stderr, code = runCLI(t, "--root", root, "--json", "adr", "next")
+	if code != 0 {
+		t.Fatalf("json adr next exit code = %d, stderr = %s", code, stderr)
+	}
+	assertContainsAll(t, stdout, `"id": "003"`, `"max_existing": 2`, `"source": "current"`, `"warnings": []`)
+
+	stdout, stderr, code = runCLI(t, "--root", root, "adr", "create", "Next Decision")
+	if code != 0 || strings.TrimSpace(stdout) != "003" {
+		t.Fatalf("adr create stdout = %q, stderr = %q, code = %d, want 003", stdout, stderr, code)
+	}
+	assertFileContainsAll(t, filepath.Join(root, "docs", "adr", "003-next-decision.md"), "# Next Decision")
+}
+
+func TestADRNextMinFloor(t *testing.T) {
+	root := projectRoot(t)
+	writeADRRecord(t, root, "001-first.md", "001")
+	writeADRRecord(t, root, "002-second.md", "002")
+
+	tests := []struct {
+		min  string
+		want string
+	}{
+		{min: "0", want: "003"},
+		{min: "1", want: "003"},
+		{min: "2", want: "003"},
+		{min: "3", want: "003"},
+		{min: "4", want: "004"},
+		{min: "10", want: "010"},
+		{min: "060", want: "060"},
+	}
+	for _, tt := range tests {
+		t.Run("min "+tt.min, func(t *testing.T) {
+			stdout, stderr, code := runCLI(t, "--root", root, "adr", "next", "--min", tt.min)
+			if code != 0 || strings.TrimSpace(stdout) != tt.want {
+				t.Errorf("adr next --min %s stdout = %q, stderr = %q, code = %d, want %s", tt.min, stdout, stderr, code, tt.want)
+			}
+		})
+	}
+
+	stdout, stderr, code := runCLI(t, "--root", root, "--json", "adr", "next", "--min", "10")
+	if code != 0 {
+		t.Fatalf("json adr next --min exit code = %d, stderr = %s", code, stderr)
+	}
+	assertContainsAll(t, stdout, `"id": "010"`, `"max_existing": 2`, `"source": "min"`)
+
+	stdout, stderr, code = runCLI(t, "--root", root, "adr", "create", "Floor Decision", "--min", "10")
+	if code != 0 || strings.TrimSpace(stdout) != "010" {
+		t.Fatalf("adr create --min stdout = %q, stderr = %q, code = %d, want 010", stdout, stderr, code)
+	}
+	assertFileContainsAll(t, filepath.Join(root, "docs", "adr", "010-floor-decision.md"), "# Floor Decision")
+
+	stdout, stderr, code = runCLI(t, "--root", root, "--dry-run", "adr", "create", "Padded Floor", "--min", "060")
+	if code != 0 {
+		t.Fatalf("padded --min dry-run exit code = %d, stderr = %s", code, stderr)
+	}
+	assertContainsAll(t, stdout, "060-padded-floor.md", "id: 060")
+
+	stdout, stderr, code = runCLI(t, "--root", root, "adr", "next")
+	if code != 0 || strings.TrimSpace(stdout) != "011" {
+		t.Errorf("adr next after floored create = %q, stderr = %q, code = %d, want 011", stdout, stderr, code)
+	}
+
+	for _, min := range []string{"-1", "1000"} {
+		_, stderr, code = runCLI(t, "--root", root, "adr", "next", "--min", min)
+		if code != 2 {
+			t.Errorf("adr next --min %s exit code = %d, want 2", min, code)
+		}
+		assertContainsAll(t, stderr, "--min must be between 0 and 999")
+	}
+}
+
+func TestADRCreateMinRefusesExistingID(t *testing.T) {
+	root := projectRoot(t)
+	writeADRFile(t, root, "005-Existing.md", "# Not an ADR record\n")
+
+	stdout, stderr, code := runCLI(t, "--root", root, "adr", "next", "--min", "5")
+	if code != 0 || strings.TrimSpace(stdout) != "005" {
+		t.Fatalf("adr next --min 5 stdout = %q, stderr = %q, code = %d", stdout, stderr, code)
+	}
+	assertContainsAll(t, stderr, "warning:", "adr id 005 is already used by docs/adr/005-Existing.md")
+
+	_, stderr, code = runCLI(t, "--root", root, "adr", "create", "Conflicting Decision", "--min", "5")
+	if code != 1 {
+		t.Fatalf("adr create --min conflict exit code = %d, stderr = %s", code, stderr)
+	}
+	assertContainsAll(t, stderr,
+		"adr id 005 already exists at docs/adr/005-Existing.md",
+		"rename or remove the claimed file",
+		"higher --min",
+	)
+	if _, err := os.Stat(filepath.Join(root, "docs", "adr", "005-conflicting-decision.md")); !os.IsNotExist(err) {
+		t.Errorf("conflict created a record: %v", err)
+	}
+}
+
+func TestADRNextAllWorktrees(t *testing.T) {
+	root := newGitRepo(t)
+	writeAHMConfig(t, root)
+	writeADRRecord(t, root, "001-main.md", "001")
+	writeADRRecord(t, root, "002-main.md", "002")
+	writeFile(t, filepath.Join(root, "README.md"), "# Repository\n")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-qm", "initial")
+
+	linked := filepath.Join(t.TempDir(), "linked")
+	git(t, root, "worktree", "add", "-q", "-b", "linked", linked)
+	writeADRRecord(t, linked, "007-linked.md", "007")
+
+	t.Run("current checkout only", func(t *testing.T) {
+		stdout, stderr, code := runCLI(t, "--root", root, "--json", "adr", "next")
+		if code != 0 {
+			t.Fatalf("adr next exit code = %d, stderr = %s", code, stderr)
+		}
+		report := decodeADRNextReport(t, stdout)
+		if report.ID != "003" || report.MaxExisting != 2 || report.Source != "current" {
+			t.Errorf("adr next = %#v, want id 003, max 2, source current", report)
+		}
+	})
+
+	t.Run("includes linked worktree", func(t *testing.T) {
+		before := snapshotTree(t, linked)
+		stdout, stderr, code := runCLI(t, "--root", root, "--json", "adr", "next", "--all-worktrees")
+		if code != 0 {
+			t.Fatalf("adr next --all-worktrees exit code = %d, stderr = %s", code, stderr)
+		}
+		report := decodeADRNextReport(t, stdout)
+		if report.ID != "008" || report.MaxExisting != 7 {
+			t.Errorf("adr next --all-worktrees = %#v, want id 008, max 7", report)
+		}
+		if canonicalTestPath(t, report.Source) != canonicalTestPath(t, linked) {
+			t.Errorf("source = %q, want worktree %q", report.Source, linked)
+		}
+		if len(report.Warnings) != 0 {
+			t.Errorf("warnings = %v, want none", report.Warnings)
+		}
+		assertTreeUnchanged(t, linked, before)
+	})
+
+	t.Run("linked worktree is current", func(t *testing.T) {
+		stdout, stderr, code := runCLI(t, "--root", linked, "--json", "adr", "next", "--all-worktrees")
+		if code != 0 {
+			t.Fatalf("adr next from linked worktree exit code = %d, stderr = %s", code, stderr)
+		}
+		report := decodeADRNextReport(t, stdout)
+		if report.ID != "008" || report.MaxExisting != 7 || report.Source != "current" {
+			t.Errorf("linked worktree allocation = %#v, want id 008, max 7, source current", report)
+		}
+	})
+
+	t.Run("dry run reports worktree allocation", func(t *testing.T) {
+		stdout, stderr, code := runCLI(t, "--root", root, "--dry-run", "adr", "create", "Worktree Preview", "--all-worktrees", "--min", "20")
+		if code != 0 {
+			t.Fatalf("dry-run create exit code = %d, stderr = %s", code, stderr)
+		}
+		assertContainsAll(t, stdout, "020-worktree-preview.md", "id: 020")
+		if _, err := os.Stat(filepath.Join(root, "docs", "adr", "020-worktree-preview.md")); !os.IsNotExist(err) {
+			t.Errorf("dry run wrote the ADR: %v", err)
+		}
+	})
+
+	t.Run("create uses worktree allocation", func(t *testing.T) {
+		stdout, stderr, code := runCLI(t, "--root", root, "adr", "create", "Linked Decision", "--all-worktrees")
+		if code != 0 || strings.TrimSpace(stdout) != "008" {
+			t.Fatalf("adr create --all-worktrees stdout = %q, stderr = %q, code = %d, want 008", stdout, stderr, code)
+		}
+		assertFileContainsAll(t, filepath.Join(root, "docs", "adr", "008-linked-decision.md"), "# Linked Decision")
+	})
+}
+
+func TestADRNextAllWorktreesWarnsAndSkipsMissing(t *testing.T) {
+	root := newGitRepo(t)
+	writeAHMConfig(t, root)
+	writeFile(t, filepath.Join(root, "README.md"), "# Repository\n")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-qm", "initial")
+
+	good := filepath.Join(t.TempDir(), "good")
+	git(t, root, "worktree", "add", "-q", "-b", "good", good)
+	writeADRRecord(t, good, "006-good.md", "006")
+
+	gone := filepath.Join(t.TempDir(), "gone")
+	git(t, root, "worktree", "add", "-q", "-b", "gone", gone)
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+
+	broken := filepath.Join(t.TempDir(), "broken")
+	git(t, root, "worktree", "add", "-q", "-b", "broken", broken)
+	writeFile(t, filepath.Join(broken, "docs", "adr"), "not a directory\n")
+
+	stdout, stderr, code := runCLI(t, "--root", root, "--json", "adr", "next", "--all-worktrees")
+	if code != 0 {
+		t.Fatalf("adr next --all-worktrees exit code = %d, stderr = %s", code, stderr)
+	}
+	report := decodeADRNextReport(t, stdout)
+	if report.ID != "007" || report.MaxExisting != 6 {
+		t.Errorf("adr next = %#v, want id 007, max 6 from the readable worktree", report)
+	}
+	if len(report.Warnings) != 2 {
+		t.Fatalf("warnings = %v, want one missing and one unreadable worktree warning", report.Warnings)
+	}
+	for _, name := range []string{filepath.Base(gone), filepath.Base(broken)} {
+		found := false
+		for _, warning := range report.Warnings {
+			if strings.Contains(warning, "skipping worktree") && strings.Contains(warning, name) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("warnings = %v, want one warning naming %s", report.Warnings, name)
+		}
+	}
+	if got := strings.Count(stderr, "warning:"); got != 2 {
+		t.Errorf("stderr warning count = %d, stderr = %s", got, stderr)
+	}
+	assertContainsAll(t, stderr, "skipping worktree", filepath.Base(gone), filepath.Base(broken))
+}
+
+func TestADRNextAllWorktreesRequiresGitRepository(t *testing.T) {
+	root := projectRoot(t)
+	for _, args := range [][]string{
+		{"--root", root, "adr", "next", "--all-worktrees"},
+		{"--root", root, "adr", "create", "No Git", "--all-worktrees"},
+	} {
+		_, stderr, code := runCLI(t, args...)
+		if code != 1 {
+			t.Errorf("%v exit code = %d, want 1", args, code)
+		}
+		assertContainsAll(t, stderr, "--all-worktrees requires a Git repository")
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs", "adr")); !os.IsNotExist(err) {
+		t.Errorf("failed allocation created docs/adr: %v", err)
+	}
+}
+
+func writeADRRecord(t *testing.T, root string, name string, id string) {
+	t.Helper()
+	writeADRFile(t, root, name, "---\nstatus: proposed\ndate: 2026-06-01\n---\n# ADR "+id+"\n\nBody.\n")
+}
+
+func decodeADRNextReport(t *testing.T, stdout string) adrAllocationReport {
+	t.Helper()
+	var report adrAllocationReport
+	if err := json.Unmarshal([]byte(stdout), &report); err != nil {
+		t.Fatalf("decode adr next report: %v\n%s", err, stdout)
+	}
+	return report
+}
+
+func TestADRCreateDefaultRefusesMalformedClaim(t *testing.T) {
+	root := projectRoot(t)
+	writeADRRecord(t, root, "001-first.md", "001")
+	writeADRFile(t, root, "002_notes.md", "not an ADR record\n")
+
+	_, stderr, code := runCLI(t, "--root", root, "adr", "create", "New Thing")
+	if code != 1 {
+		t.Fatalf("adr create exit code = %d, stderr = %s", code, stderr)
+	}
+	assertContainsAll(t, stderr, "adr id 002 already exists at docs/adr/002_notes.md", "higher --min")
+	if _, err := os.Stat(filepath.Join(root, "docs", "adr", "002-new-thing.md")); !os.IsNotExist(err) {
+		t.Errorf("default conflict created a record: %v", err)
+	}
+}
+
+func TestADRAllocationExhaustedAt999(t *testing.T) {
+	root := projectRoot(t)
+	writeADRRecord(t, root, "999-last.md", "999")
+
+	stdout, stderr, code := runCLI(t, "--root", root, "adr", "next")
+	if code != 1 {
+		t.Fatalf("adr next at 999 exit code = %d, stdout = %q, stderr = %s", code, stdout, stderr)
+	}
+	if strings.TrimSpace(stdout) != "" {
+		t.Errorf("adr next at 999 stdout = %q, want empty", stdout)
+	}
+	assertContainsAll(t, stderr, "ADR numbering space is exhausted", "1000", "000-999")
+
+	stdout, stderr, code = runCLI(t, "--root", root, "adr", "create", "Overflow")
+	if code != 1 {
+		t.Fatalf("adr create at 999 exit code = %d, stderr = %s", code, stderr)
+	}
+	if strings.TrimSpace(stdout) != "" {
+		t.Errorf("adr create at 999 stdout = %q, want empty", stdout)
+	}
+	assertContainsAll(t, stderr, "ADR numbering space is exhausted")
+	if files, err := filepath.Glob(filepath.Join(root, "docs", "adr", "1000-*")); err != nil || len(files) != 0 {
+		t.Errorf("exhausted allocation wrote files %v (err %v)", files, err)
+	}
+
+	root = projectRoot(t)
+	stdout, stderr, code = runCLI(t, "--root", root, "adr", "create", "Last ID", "--min", "999")
+	if code != 0 || strings.TrimSpace(stdout) != "999" {
+		t.Fatalf("adr create --min 999 stdout = %q, stderr = %q, code = %d", stdout, stderr, code)
+	}
+	_, stderr, code = runCLI(t, "--root", root, "adr", "next")
+	if code != 1 {
+		t.Errorf("adr next after 999 exit code = %d, stderr = %s", code, stderr)
+	}
+	assertContainsAll(t, stderr, "ADR numbering space is exhausted")
+
+	_, stderr, code = runCLI(t, "--root", root, "adr", "create", "Overflow Min", "--min", "999")
+	if code != 1 {
+		t.Errorf("adr create --min 999 after 999 exit code = %d, stderr = %s", code, stderr)
+	}
+	assertContainsAll(t, stderr, "ADR numbering space is exhausted")
+
+	for _, min := range []string{"abc", "1.5", ""} {
+		_, stderr, code = runCLI(t, "--root", root, "adr", "next", "--min", min)
+		if code != 2 {
+			t.Errorf("adr next --min %q exit code = %d, want 2", min, code)
+		}
+		if strings.TrimSpace(stderr) == "" {
+			t.Errorf("adr next --min %q reported no usage error", min)
+		}
+	}
+}
+
+func TestADRNextAllWorktreesSeesMainFromLinked(t *testing.T) {
+	root := newGitRepo(t)
+	writeAHMConfig(t, root)
+	writeADRRecord(t, root, "001-main.md", "001")
+	writeFile(t, filepath.Join(root, "README.md"), "# Repository\n")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-qm", "initial")
+
+	linked := filepath.Join(t.TempDir(), "linked")
+	git(t, root, "worktree", "add", "-q", "-b", "linked", linked)
+	writeADRRecord(t, root, "009-main-high.md", "009")
+	writeADRRecord(t, linked, "002-linked.md", "002")
+
+	stdout, stderr, code := runCLI(t, "--root", linked, "--json", "adr", "next", "--all-worktrees")
+	if code != 0 {
+		t.Fatalf("adr next from linked exit code = %d, stderr = %s", code, stderr)
+	}
+	report := decodeADRNextReport(t, stdout)
+	if report.ID != "010" || report.MaxExisting != 9 {
+		t.Errorf("adr next from linked = %#v, want id 010, max 9", report)
+	}
+	if canonicalTestPath(t, report.Source) != canonicalTestPath(t, root) {
+		t.Errorf("source = %q, want the main worktree %q", report.Source, root)
+	}
+
+	claim := filepath.Join(root, "docs", "adr", "010_notes.md")
+	writeADRFile(t, root, "010_notes.md", "not an ADR record\n")
+	claimPath := filepath.ToSlash(canonicalTestPath(t, claim))
+
+	stdout, stderr, code = runCLI(t, "--root", linked, "adr", "next", "--all-worktrees", "--min", "10")
+	if code != 0 || strings.TrimSpace(stdout) != "010" {
+		t.Fatalf("adr next with cross-worktree claim stdout = %q, stderr = %q, code = %d", stdout, stderr, code)
+	}
+	assertContainsAll(t, stderr, "warning:", "adr id 010 is already used by "+claimPath)
+
+	_, stderr, code = runCLI(t, "--root", linked, "adr", "create", "Cross Conflict", "--all-worktrees", "--min", "10")
+	if code != 1 {
+		t.Fatalf("cross-worktree conflict exit code = %d, stderr = %s", code, stderr)
+	}
+	assertContainsAll(t, stderr, "adr id 010 already exists at "+claimPath, "higher --min")
+	if _, err := os.Stat(filepath.Join(linked, "docs", "adr", "010-cross-conflict.md")); !os.IsNotExist(err) {
+		t.Errorf("cross-worktree conflict created a record: %v", err)
+	}
+}
+
+func canonicalTestPath(t *testing.T, path string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatalf("resolve %s: %v", path, err)
+	}
+	return filepath.Clean(resolved)
 }
 
 func TestADRListOutputModesAndStatusFiltering(t *testing.T) {

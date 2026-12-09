@@ -145,6 +145,34 @@ func gitRemoteNames(root string) ([]string, error) {
 	return names, nil
 }
 
+// gitWorktreePaths returns every checkout Git has registered for the
+// repository at root, including root itself. The porcelain format is stable:
+// each worktree record starts with a "worktree <path>" line, and records are
+// separated by blank lines. Git may still list a worktree whose directory has
+// been removed (marked prunable), so the caller must stat each path before
+// reading it. The format carries the path unquoted, so a path containing a
+// newline is not representable here: the truncated prefix is either reported
+// as skipped or, if it exists, read in place of the real worktree.
+func gitWorktreePaths(root string) ([]string, error) {
+	out, err := runGit(root, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for line := range strings.Lines(out) {
+		line = strings.TrimRight(line, "\r\n")
+		path, ok := strings.CutPrefix(line, "worktree ")
+		if !ok || path == "" {
+			continue
+		}
+		paths = append(paths, filepath.FromSlash(path))
+	}
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("git worktree list in %s reported no worktrees", root)
+	}
+	return paths, nil
+}
+
 // runGit runs one read-only Git command scoped to root with the inherited Git
 // repository-location variables removed. Every ahm-owned Git subprocess goes
 // through this helper, per ADR 018, and the error it returns carries Git's own

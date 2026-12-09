@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,6 +53,8 @@ Examples:
   ahm adr create "Choose storage layout"
   ahm adr create "Use Postgres" --status accepted --description "We need a database"
   ahm adr create "Migration plan" --body-file body.md
+  ahm adr create "Reserved decision" --min 060
+  ahm adr create "Parallel decision" --all-worktrees
   ahm --dry-run adr create "Test ADR"`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 {
@@ -71,7 +74,35 @@ Examples:
 	create.Flags().StringVarP(&createArgs.description, "description", "d", "", "Set ADR context and problem statement")
 	create.Flags().StringVar(&createArgs.bodyFile, "body-file", "", "Full Markdown body from a file (or - for stdin); ahm handles ID, front matter, and indexes")
 	create.Flags().StringVar(&createArgs.decisionMakers, "decision-makers", "", "Set ADR decision-makers")
+	create.Flags().BoolVar(&createArgs.allWorktrees, "all-worktrees", false, "Include ADR files in linked Git worktrees when allocating the ID")
+	create.Flags().Var(adrMinValue{target: &createArgs.min}, "min", "Raise the allocation floor to this ADR number (0-999)")
 	adr.AddCommand(create)
+
+	nextArgs := adrNextArgs{}
+	next := &cobra.Command{
+		Use:   "next [flags]",
+		Short: "Print the next ADR ID",
+		Long: `Print the next ADR ID without writing anything.
+
+The ID matches the one adr create would allocate from the same flags. Text
+output is only the zero-padded ID. --json and --plain report id, max_existing,
+source, and any skipped-worktree warnings.
+
+Examples:
+  ahm adr next
+  ahm adr next --all-worktrees
+  ahm adr next --min 060 --json`,
+		Args: noArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.detectRootForCheckout(); err != nil {
+				return err
+			}
+			return a.adrNext(nextArgs)
+		},
+	}
+	next.Flags().BoolVar(&nextArgs.allWorktrees, "all-worktrees", false, "Include ADR files in linked Git worktrees")
+	next.Flags().Var(adrMinValue{target: &nextArgs.min}, "min", "Raise the allocation floor to this ADR number (0-999)")
+	adr.AddCommand(next)
 
 	var listStatuses []string
 	list := &cobra.Command{
@@ -181,6 +212,20 @@ type adrCreateArgs struct {
 	description    string
 	bodyFile       string
 	decisionMakers string
+	allWorktrees   bool
+	min            int
+}
+
+type adrNextArgs struct {
+	allWorktrees bool
+	min          int
+}
+
+type adrAllocationReport struct {
+	ID          string   `json:"id"`
+	MaxExisting int      `json:"max_existing"`
+	Source      string   `json:"source"`
+	Warnings    []string `json:"warnings"`
 }
 
 type adrListEntry struct {
@@ -207,6 +252,9 @@ func (a *app) adrCreateParsed(parsed adrCreateArgs) error {
 	if !validADRCreateStatus(parsed.status) {
 		return usageError(fmt.Sprintf("unsupported ADR status %q (supported: %s)", parsed.status, strings.Join(adrCreateStatuses(), ", ")))
 	}
+	if err := validateADRMin(parsed.min); err != nil {
+		return err
+	}
 	body, err := a.resolveADRCreateBody(parsed)
 	if err != nil {
 		return err
@@ -219,14 +267,23 @@ func (a *app) adrCreateParsed(parsed adrCreateArgs) error {
 
 func (a *app) adrCreateParsedLocked(parsed adrCreateArgs, body string) error {
 	defer a.emitWarnings()
-	adrs, err := collectADRs(a.opts.root)
-	if err != nil {
+	if _, err := collectADRs(a.opts.root); err != nil {
 		a.addWarning("some ADR files could not be parsed and were skipped")
 	}
-	id := nextADRID(adrs, a.opts.root)
+	alloc, err := allocateADRID(a.opts.root, parsed.allWorktrees, parsed.min)
+	for _, warning := range alloc.Warnings {
+		a.addWarning("%s", warning)
+	}
+	if err != nil {
+		return err
+	}
+	id := alloc.ID
 	slug := adrSlug(parsed.title)
 	if slug == "" {
 		return usageError("adr create requires a title with letters or digits")
+	}
+	if alloc.ConflictPath != "" {
+		return fmt.Errorf("adr id %s already exists at %s; rename or remove the claimed file, or rerun adr create with a higher --min", id, a.adrAllocationConflictPath(alloc))
 	}
 	paths := a.workflowPaths()
 	path := filepath.Join(paths.adrDir(), id+"-"+slug+".md")
@@ -246,7 +303,7 @@ func (a *app) adrCreateParsedLocked(parsed adrCreateArgs, body string) error {
 		return a.emit(map[string]any{"create": filepath.ToSlash(path), "id": id})
 	}
 	if _, err := os.Stat(path); err == nil {
-		return fmt.Errorf("adr id %s already exists at %s; retry adr create", id, paths.displayPath(path))
+		return fmt.Errorf("adr id %s already exists at %s; rerun adr create to allocate a fresh id", id, paths.displayPath(path))
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("checking adr path %s: %w", paths.displayPath(path), err)
 	}
@@ -258,6 +315,80 @@ func (a *app) adrCreateParsedLocked(parsed adrCreateArgs, body string) error {
 	}
 	fmt.Fprintln(a.out, id)
 	return nil
+}
+
+func (a *app) adrNext(args adrNextArgs) error {
+	if err := validateADRMin(args.min); err != nil {
+		return err
+	}
+	alloc, err := allocateADRID(a.opts.root, args.allWorktrees, args.min)
+	defer a.emitWarnings()
+	for _, warning := range alloc.Warnings {
+		a.addWarning("%s", warning)
+	}
+	if err != nil {
+		return err
+	}
+	report := adrAllocationReport{
+		ID:          alloc.ID,
+		MaxExisting: alloc.MaxExisting,
+		Source:      alloc.Source,
+		Warnings:    append([]string{}, alloc.Warnings...),
+	}
+	if alloc.ConflictPath != "" {
+		conflict := fmt.Sprintf("adr id %s is already used by %s", alloc.ID, a.adrAllocationConflictPath(alloc))
+		report.Warnings = append(report.Warnings, conflict)
+		a.addWarning("%s", conflict)
+	}
+	if a.opts.json || a.opts.plain {
+		return a.emit(report)
+	}
+	fmt.Fprintln(a.out, alloc.ID)
+	return nil
+}
+
+// adrMinValue is the --min flag. pflag's integer parsing treats a leading zero
+// as octal, so --min 060 would become 48; ADR numbers are commonly written
+// zero-padded, so this value parses base-10 text instead.
+type adrMinValue struct {
+	target *int
+}
+
+func (v adrMinValue) String() string {
+	if v.target == nil {
+		return ""
+	}
+	return strconv.Itoa(*v.target)
+}
+
+func (v adrMinValue) Set(raw string) error {
+	min, err := strconv.Atoi(raw)
+	if err != nil {
+		return fmt.Errorf("parse %q as a decimal ADR number: %w", raw, err)
+	}
+	*v.target = min
+	return nil
+}
+
+func (v adrMinValue) Type() string { return "int" }
+
+// validateADRMin rejects a floor outside the three-digit ADR numbering space.
+func validateADRMin(min int) error {
+	if min < 0 || min > 999 {
+		return usageError("--min must be between 0 and 999")
+	}
+	return nil
+}
+
+// adrAllocationConflictPath renders the existing record that blocks an
+// allocation: project-relative in the command's own checkout, and the full
+// worktree path elsewhere, where a project-relative spelling would be
+// ambiguous.
+func (a *app) adrAllocationConflictPath(alloc adrAllocation) string {
+	if alloc.ConflictInCurrent {
+		return a.workflowPaths().displayPath(alloc.ConflictPath)
+	}
+	return filepath.ToSlash(alloc.ConflictPath)
 }
 
 func (a *app) adrList(statuses []string) error {

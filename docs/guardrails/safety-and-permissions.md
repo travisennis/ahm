@@ -53,12 +53,14 @@ atomic writes, and dry-run behavior.
 - Route ahm-owned Git subprocesses through the shared environment filter; do
   not rely on `git -C` alone when hook-provided `GIT_*` variables may exist.
   The commands ahm runs stay read-only: the remote reads identity resolution
-  needs, `prime`'s `git status --short --branch` worktree summary, and the
-  `git status --porcelain` that `store migrate --to home` uses to find record
-  content that exists only in the working tree. Read-only has to be enforced
-  rather than assumed: the shared environment sets `GIT_OPTIONAL_LOCKS=0`,
-  because both `git status` reads otherwise claim Git's optional lock to refresh
-  its own index stat cache and so rewrite `.git/index`.
+  needs, `prime`'s `git status --short --branch` worktree summary, the
+  `git worktree list --porcelain` that worktree-aware ADR allocation reads,
+  and the `git status --porcelain` that `store migrate --to home` uses to find
+  record content that exists only in the working tree. Read-only has to be
+  enforced rather than assumed: the shared environment sets
+  `GIT_OPTIONAL_LOCKS=0`, because both `git status` reads otherwise claim
+  Git's optional lock to refresh its own index stat cache and so rewrite
+  `.git/index`.
 - Re-read ADR 001 before changing atomic write behavior.
 - Re-read `docs/references/workflow-spec.md` before changing ownership
   boundaries or validation side effects.

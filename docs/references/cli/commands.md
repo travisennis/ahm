@@ -43,6 +43,7 @@ accept
 create
 deprecate
 list
+next
 propose
 reject
 show
@@ -98,11 +99,52 @@ Creates a new MADR-profile ADR under `docs/adr/` and regenerates indexes.
 **Guarantees:**
 
 - Next ID is the next zero-padded numeric ID after the highest existing ADR
-  filename (`001`, `002`, ...).
+  filename (`001`, `002`, ...) in the current checkout. `--all-worktrees` and
+  `--min` extend that allocation with the same rules as `adr next`.
 - `--body-file` provides full body content below the H1; ahm owns ID
   allocation, front matter, heading, location, and index regeneration.
 - `--body-file` and `--description` are mutually exclusive.
-- `--dry-run` prints the target path and ID without creating.
+- `--all-worktrees` scans ADR filenames in every linked Git worktree before
+  allocating. A missing or unreadable worktree warns once and is skipped; it
+  does not abort the create.
+- `--min N` raises the allocation floor to `N` (`0`-`999`). The chosen ID is
+  `max(current max + 1, N)`, so a floor at or below the current maximum is a
+  no-op. A selected ID that is already claimed by a file in the scanned scope
+  fails before any write and names that file; rename or remove the file, or
+  rerun with a higher `--min`. The conflict check applies to the default
+  allocation too, including a malformed filename that begins with the selected
+  three-digit number.
+- Allocation fails rather than writing a four-digit filename when the next ID
+  would exceed `999`.
+- `--dry-run` prints the target path and ID without creating or writing. The
+  printed ID follows the same allocation as a real create, and the same
+  validation and conflict checks run first, so a conflicting preview exits 1.
+
+### `adr next [flags]`
+
+Prints the next ADR ID without writing anything. The ID matches what
+`adr create` allocates from the same flags.
+
+**Guarantees:**
+
+- Text mode writes only the zero-padded ID to stdout; warnings go to stderr.
+- `--json` emits `id`, `max_existing`, `source`, and `warnings`. `--plain`
+  emits the same object as compact JSON on one line.
+- `source` is `current` when the current checkout held the highest number, the
+  path of the linked worktree that held it, or `min` when the floor raised the
+  ID above every scanned record.
+- `--all-worktrees` reads ADR filenames in every checkout
+  `git worktree list --porcelain` reports. The resolved root must hold `.git`;
+  outside a Git repository the command exits 1. A missing or unreadable
+  worktree produces one warning and is skipped without hiding other
+  worktrees.
+- `--min N` raises the floor to `N` (`0`-`999`). The allocation is
+  `max(current max + 1, N)`; a floor at or below the current maximum is a
+  no-op. A selected ID that is already claimed in the scanned scope is
+  reported in `warnings`.
+- Allocation fails with exit 1 when the next ID would exceed `999`, because
+  ADR filenames are three digits.
+- The command takes no workflow lock and writes no files.
 
 ### `adr list`
 

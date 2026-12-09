@@ -47,6 +47,29 @@ func git(t *testing.T, root string, args ...string) string {
 	return string(out)
 }
 
+func TestGitWorktreePathsListsEveryCheckout(t *testing.T) {
+	root := newGitRepo(t)
+	writeFile(t, filepath.Join(root, "README.md"), "# Repository\n")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-qm", "initial")
+	linked := filepath.Join(t.TempDir(), "linked")
+	git(t, root, "worktree", "add", "-q", "-b", "linked", linked)
+
+	paths, err := gitWorktreePaths(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 2 {
+		t.Fatalf("gitWorktreePaths = %v, want the main and linked checkouts", paths)
+	}
+	if !sameDirectory(paths[0], root) {
+		t.Errorf("paths[0] = %q, want the main checkout %q", paths[0], root)
+	}
+	if !sameDirectory(paths[1], linked) {
+		t.Errorf("paths[1] = %q, want the linked checkout %q", paths[1], linked)
+	}
+}
+
 func TestGitCommandsIgnoreInheritedRepositoryLocationEnvironment(t *testing.T) {
 	root := newGitRepo(t)
 	bogus := filepath.Join(t.TempDir(), "host-repository")
