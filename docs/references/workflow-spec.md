@@ -228,6 +228,9 @@ credentials removed and `migrated_from`. `store unregister` removes one recorded
 path from an entry, or the entry itself; the store directory and the project's
 state file, including the task ID marks it holds, are left in place, so
 unregistering loses no record and a later `store path` re-registers the entry.
+Because the key is derived per command, adding, removing, or repointing a
+remote changes it without changing the repository. Validation surfaces a
+re-key that strands a backlog as the error-tier `store_key_changed` finding.
 
 The committed `.ahm/config.json` selects the layout with `tasks_location`:
 `project` keeps records in the project, `home` resolves the store, and a
@@ -346,10 +349,15 @@ cross-references within tasks, ADRs, and their generated indexes. They also
 report the home store's error-tier `task_records_in_project` finding when a
 task record remains under `.ahm/tasks/` while `tasks_location` is `home`, and
 `store_dir_unreadable` when the resolved store records directory is missing or
-unreadable. Link discovery uses the current record root for tasks plus ADR
-source files and, when ADR records exist, the generated ADR index under
-`docs/adr/`; it does not scan general project documentation or project-owned
-agent instructions.
+unreadable. A project whose derived key no longer matches a registry entry
+that claims its resolved path reports the error-tier `store_key_changed`
+finding for each such entry that still holds task records while the current
+key holds none; each finding names both keys, the record count, and the manual
+repair, and it suppresses `store_dir_unreadable` for the missing directory the
+key change explains. Link discovery uses the current record root for tasks
+plus ADR source files and, when ADR records exist, the generated ADR index
+under `docs/adr/`; it does not scan general project documentation or
+project-owned agent instructions.
 Duplicate task IDs are error-tier findings that name every conflicting path and
 require manual removal or renaming; task-record mutation commands refuse to
 operate on an affected ID until the conflict is resolved. Read-only list and

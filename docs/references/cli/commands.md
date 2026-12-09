@@ -168,6 +168,9 @@ exist. The entry point for agent sessions.
   `store.root`, `store.key`, `store.kind` (`remote` or `path`), and
   `store.location` (`home`). The block is absent in project mode and for an
   uninstalled repository.
+- Reports the error-tier `store_key_changed` finding when the derived store key
+  moved away from a registry entry that still holds a backlog, without exiting
+  nonzero.
 - `--dry-run` previews index regeneration and does not write files or create
   store state.
 
@@ -188,6 +191,8 @@ validation scopes by default.
   uninstalled or corrupt-metadata project, or a records-only `--project`
   selection. `records_mode` is `none`/`null` only when the project is not
   installed.
+- Reports the error-tier `store_key_changed` finding when the derived store key
+  moved away from a registry entry that still holds a backlog, and exits 1.
 - See `docs/references/workflow-spec.md` for validation scopes and finding codes.
 - See `task-file-format.md` for the full validation finding code catalog.
 
@@ -201,7 +206,9 @@ state.
 - Exit code 1 when validation contains errors.
 - Shares validation infrastructure with `status`; it does not add a separate
   `store` block. A home-mode store failure appears in its validation findings
-  as `store_dir_unreadable`.
+  as `store_dir_unreadable`, except when the missing directory is explained by
+  the error-tier `store_key_changed` finding, which names both keys, the record
+  count, and the manual repair. The command exits 1 for either finding.
 - Reports the effective `strict_acceptance` boolean and the resolved
   `records_mode` (`project` or `home`). `strict_acceptance` is `none` in text
   and `null` in JSON/plain when the committed configuration was not read — an
