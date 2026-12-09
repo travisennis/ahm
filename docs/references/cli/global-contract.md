@@ -55,6 +55,13 @@ reports the whole store rather than one project's records, so a selector has no
 meaning. `--project` and `--root` are mutually
 exclusive; combining them is a usage error.
 
+`--all-projects` is a command-specific flag on `task list` and `task ready`, not
+a global flag. It reads every registered project's records from the store
+registry without detecting a checkout or running Git. It is mutually exclusive
+with `--project`, and combining it with `--root` is a usage error because
+`--root` selects a checkout. See
+[Cross-Store Listings](task-commands.md#cross-store-listings).
+
 With `--project`, `status` and `prime` report the selected project's recorded
 path as `root` and identify the project through the `store` block; the path is
 informational and is never read. A project with no recorded path reports the
@@ -127,8 +134,8 @@ behavior.
 | ---- | ----------- |
 | `--root <path>` | Sets the target repository root. Defaults to the nearest git root or `.ahm/config.json` parent. Outside a managed repository, strict commands fail with remediation instructions; use `--root` to bypass auto-detection. On Windows the root is canonicalized before use (an 8.3 short name such as `RUNNER~1`, a junction, or a differently-cased spelling resolves to the on-disk long form), so reported output and record locations agree; other platforms keep the detected or given spelling. |
 | `--project <selector>` | Targets another project's task records by resolving the selector against the home-store registry, so no checkout is read and no Git runs. Exact key match wins; otherwise a unique substring of the key or of the registry directory name selects the project. Unknown or ambiguous selectors exit 2 and list the candidates. Mutually exclusive with `--root`; accepted by `task`, `status`, `doctor`, `prime`, `store path`, and `store unregister` only. `store list` refuses it because it reports the whole store. |
-| `--json` | Emits structured JSON for commands that use the shared emitter. For task list/show commands, this returns parsed task structs with lowercase snake_case keys (`id`, `title`, `status`, `priority`, etc.). Takes precedence over `--plain` and `--text`. |
-| `--plain` | Emits stable line-oriented output for shared-emitter responses by printing compact JSON on one line. For `task search`, it prints the same lines as the default text mode without the `[body]` marker, so the line stays byte-identical to the `task list` line. Ignored by other commands with custom text output. Takes precedence over `--text`. |
+| `--json` | Emits structured JSON for commands that use the shared emitter. For task list/show commands, this returns parsed task structs with lowercase snake_case keys (`id`, `title`, `status`, `priority`, etc.). With `task list --all-projects` or `task ready --all-projects`, each object carries a `project` field; with `--fields`, the object contains the selected fields in the requested order, with `project` always first. Takes precedence over `--plain` and `--text`. |
+| `--plain` | Emits stable line-oriented output for shared-emitter responses by printing compact JSON on one line. For `task search`, it prints the same lines as the default text mode without the `[body]` marker, so the line stays byte-identical to the `task list` line. With `task list --all-projects` or `task ready --all-projects`, it prints the same project-qualified task lines, or tab-separated selected fields when `--fields` is set. Ignored by other commands with custom text output. Takes precedence over `--text`. |
 | `--text` | Emits human-friendly text output. This is the default mode. The flag exists for explicit clarity in scripts but does not override `--json` or `--plain`. |
 | `--dry-run` | Previews supported write operations without writing files. Supported by `init`, `index`, `adr create`, ADR lifecycle commands, `task create`, `task import`, `task edit`, task status transitions, task dependency add/remove, `store path`, `store unregister`, and `store migrate`. |
 | `--force` | Overrides strict acceptance checks during `task complete`, a whole-body `task edit` that would drop a `## Comments` or `## Cancellation Reason` section, the refusal of `store migrate --to home` when the project's records have uncommitted changes, and the refusal of a `store migrate` whose destination record differs from the record arriving. It never creates, overwrites, or removes `AGENTS.md`. |
@@ -230,6 +237,9 @@ mode:
   when every supplied flag already matches, or, in `--dry-run`, the record
   path followed by a `<id> <field>: <from> -> <to>` line per changed field.
 - `task list`, `task ready`, `task blocked`, and `task next` print task lines.
+  With `--all-projects`, `task list` and `task ready` prefix each ID with its
+  project key; `--fields` switches to an aligned table, and `--plain` switches
+  to tab-separated rows without a header.
 - `task labels` prints label summary lines.
 - `task show` prints the task Markdown file unless `--json` is used.
 - Task status transitions print `<id> -> <status>`; if the task already has the target status, prints `<id> already <status>` instead and skips writing.

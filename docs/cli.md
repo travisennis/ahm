@@ -39,6 +39,14 @@ is mutually exclusive with `--root`; see the
 [global contract](references/cli/global-contract.md) for the accepted commands,
 the selector matching rules, and the exit codes.
 
+`task list --all-projects` and `task ready --all-projects` provide the
+read-only complement: one invocation over every project in the store registry,
+with project-qualified IDs and optional `--fields` projection. The command
+does not detect a checkout, run Git, write records, or regenerate indexes. It
+is mutually exclusive with `--project` and refuses `--root`; `--fields`
+requires `--all-projects`. See the
+[cross-store listing contract](references/cli/task-commands.md#cross-store-listings).
+
 The `store` family manages the store's location, registry, and records layout.
 `ahm store list` is its read-only inventory: it reports every registered project
 with its store directory, recorded paths, and record count, works from any

@@ -69,14 +69,29 @@ func (a *app) taskListSorted(mode string, statuses []string, labels []string, pr
 	return nil
 }
 
-func sortTaskList(tasks []Task, field string, reverse bool) error {
+// normalizeTaskSortField validates a --sort value and returns the empty
+// string when the caller did not select one. Keeping "no explicit sort"
+// distinct from the single-project default lets the cross-store view group by
+// project first.
+func normalizeTaskSortField(field string) (string, error) {
 	field = strings.ToLower(strings.TrimSpace(field))
 	if field == "" {
-		field = "priority"
+		return "", nil
 	}
 	supported := taskSortFieldOrder()
 	if !containsString(supported, field) {
-		return usageError(fmt.Sprintf("unsupported task sort field %q (supported: %s)", field, strings.Join(supported, ", ")))
+		return "", usageError(fmt.Sprintf("unsupported task sort field %q (supported: %s)", field, strings.Join(supported, ", ")))
+	}
+	return field, nil
+}
+
+func sortTaskList(tasks []Task, field string, reverse bool) error {
+	field, err := normalizeTaskSortField(field)
+	if err != nil {
+		return err
+	}
+	if field == "" {
+		field = "priority"
 	}
 	sort.SliceStable(tasks, func(i, j int) bool {
 		comparison := compareTaskSortField(tasks[i], tasks[j], field)
@@ -531,8 +546,22 @@ func filterTasksByStatus(tasks []Task, allowed map[string]bool) []Task {
 // filters by an enum field validates the values and reports errors the same
 // way. An empty values slice keeps the tasks unchanged.
 func filterTasksByEnumValues(tasks []Task, values []string, normalize func(string) (string, error), keep func([]Task, map[string]bool) []Task) ([]Task, error) {
-	if len(values) == 0 {
+	allowed, err := normalizeTaskEnumValues(values, normalize)
+	if err != nil {
+		return nil, err
+	}
+	if allowed == nil {
 		return tasks, nil
+	}
+	return keep(tasks, allowed), nil
+}
+
+// normalizeTaskEnumValues validates a repeated enum filter once and returns
+// the normalized allowed set. A caller with no values gets nil, which keeps
+// "no filter" distinct from "an empty allowed set."
+func normalizeTaskEnumValues(values []string, normalize func(string) (string, error)) (map[string]bool, error) {
+	if len(values) == 0 {
+		return nil, nil
 	}
 	allowed := make(map[string]bool, len(values))
 	for _, raw := range values {
@@ -542,7 +571,7 @@ func filterTasksByEnumValues(tasks []Task, values []string, normalize func(strin
 		}
 		allowed[normalized] = true
 	}
-	return keep(tasks, allowed), nil
+	return allowed, nil
 }
 
 func filterTasksByLabels(tasks []Task, required []string) []Task {

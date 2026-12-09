@@ -100,11 +100,20 @@ type Task struct {
 var taskParseHook = func(string) {}
 
 func collectTasksForPaths(paths workflowPaths) ([]Task, error) {
+	tasks, readErr, parseErr := collectTasksForPathsDetailed(paths)
+	return tasks, errors.Join(readErr, parseErr)
+}
+
+// collectTasksForPathsDetailed separates a directory-read failure from
+// malformed-record parse errors. List commands treat both as a warning and use
+// the records they could parse, but the cross-store view needs the distinction:
+// a project whose records directory cannot be read is skipped, while a project
+// with only malformed records is still a readable store with no valid tasks.
+func collectTasksForPathsDetailed(paths workflowPaths) (tasks []Task, readErr error, parseErr error) {
 	files, err := taskFilePathsFor(paths)
 	if err != nil {
-		return nil, err
+		return nil, err, nil
 	}
-	var tasks []Task
 	var errs []error
 	for _, f := range files {
 		task, err := parseTask(f.Path, f.Bucket)
@@ -117,10 +126,7 @@ func collectTasksForPaths(paths workflowPaths) ([]Task, error) {
 	sort.Slice(tasks, func(i, j int) bool {
 		return taskLess(tasks[i].ID, tasks[j].ID)
 	})
-	if len(errs) > 0 {
-		return tasks, errors.Join(errs...)
-	}
-	return tasks, nil
+	return tasks, nil, errors.Join(errs...)
 }
 
 func parseTask(path string, bucket string) (Task, error) {

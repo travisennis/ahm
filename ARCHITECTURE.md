@@ -38,6 +38,9 @@ rather than half-adopted.
   `store migrate` command surface with its exit codes and refusals, and the
   `store:<path-relative-to-store-project-directory>` display convention (for
   example, `store:tasks/active/001.md`).
+- The read-only cross-store task view (`task list --all-projects`, `task ready
+  --all-projects`): project-qualified IDs, `--fields`, deterministic ordering,
+  and warning behavior for missing or unreadable stores.
 - Go module version, local tool versions, CI, and release packaging.
 
 ## Module Map
@@ -57,7 +60,7 @@ location map; this section describes what each group does.
 | Install | `internal/ahm/install.go` | `init` create-or-reconcile, metadata (including the `tasks_location` mode, which a new project writes as `home`), the managed `.gitignore` of every layout the mode owns, the store observation a new project records, and generated index writes. |
 | Status & prime | `internal/ahm/status.go`, `prime.go` | `status`, `doctor`, and the `prime` state report. |
 | Validation | `internal/ahm/validation.go`, `validation_report.go`, `validation_storage.go`, `validation_tasks.go`, `validation_buckets.go`, `validation_deps.go`, `validation_adrs.go`, `validation_indexes.go`, `validation_links.go` | Workflow validation: the check scopes and entry points, the shared report type and findings rendering, and the per-concern validators for storage and metadata, task records, buckets, duplicate IDs and titles, dependencies, ADRs, generated indexes, and Markdown links. |
-| Tasks | `internal/ahm/tasks.go`, `task_commands.go`, `task_create.go`, `task_import.go`, `task_edit.go`, `task_id_counter.go`, `task_list.go`, `task_status.go`, `task_find.go`, `task_enum.go`, `task_comment.go`, `task_deps.go`, `task_acceptance.go` | Task model, parsing, rendering, all lifecycle commands, dependency management, acceptance checking, and the store's task ID marks. |
+| Tasks | `internal/ahm/tasks.go`, `task_commands.go`, `task_create.go`, `task_import.go`, `task_edit.go`, `task_id_counter.go`, `task_list.go`, `task_all_projects.go`, `task_status.go`, `task_find.go`, `task_enum.go`, `task_comment.go`, `task_deps.go`, `task_acceptance.go` | Task model, parsing, rendering, all lifecycle commands, dependency management, acceptance checking, the store's task ID marks, and the read-only cross-store listing over the store registry. |
 | ADRs | `internal/ahm/adrs.go`, `adr_commands.go` | ADR model, parsing, lifecycle commands. |
 | Indexes | `internal/ahm/indexes.go` | Task and ADR generated index rendering. |
 | Version | `internal/version/version.go` | Binary version injected by release builds. |
@@ -142,6 +145,12 @@ location map; this section describes what each group does.
   mixes separators. This is the one project-mode payload canonicalized rather
   than byte-identical for existing repositories (ADR 031). An operating-system
   message keeps its own text.
+- Cross-store task listings (`task list --all-projects`, `task ready
+  --all-projects`) are read-only projections over the store registry. They
+  resolve each registered project's store directory and read its records
+  without a checkout, Git command, lock, write, or index regeneration. Missing
+  or unreadable stores warn and are skipped; relationships (`depends_on`,
+  `parent`, children) are resolved inside one project only. See ADR 033.
 - Home mode never reissues a task ID while the store's state file survives:
   the store persists high-water marks in its project state file, beside the
   records — `next_id` for the top-level numbers, and `child_suffix_marks`, one

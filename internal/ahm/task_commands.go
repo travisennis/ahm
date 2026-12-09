@@ -84,13 +84,15 @@ Examples:
   ahm task list --label type:feature --label area:cli
   ahm task list --priority P0
   ahm task list --priority P0,P1 --effort S,M
-  ahm task list --sort updated --reverse`))
+  ahm task list --sort updated --reverse
+  ahm task list --all-projects --fields project,id,status,priority,effort,title`))
 	task.AddCommand(a.taskListCommand("ready", nil, "List ready tasks", "ready", `List pending tasks whose dependencies are all completed, plus tracking tasks (with at least one child) whose child tasks are all completed or cancelled and whose own dependencies are satisfied.
 
 Examples:
   ahm task ready
   ahm task ready --label area:cli
   ahm task ready --sort effort
+  ahm task ready --all-projects --fields project,id,status,priority,effort,title
   ahm --json task ready`))
 	task.AddCommand(a.taskListCommand("blocked", nil, "List blocked tasks", "blocked", `List blocked tasks.
 
@@ -342,6 +344,8 @@ func (a *app) taskListCommand(use string, aliases []string, short string, mode s
 	var efforts []string
 	var sortField string
 	var reverse bool
+	var allProjects bool
+	var fields string
 	cmd := &cobra.Command{
 		Use:     use,
 		Aliases: aliases,
@@ -349,6 +353,21 @@ func (a *app) taskListCommand(use string, aliases []string, short string, mode s
 		Long:    long,
 		Args:    noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if allProjects {
+				if err := a.rejectRootProjectConflict(); err != nil {
+					return err
+				}
+				if a.opts.project != "" {
+					return usageError("--all-projects cannot be combined with --project; use one or the other")
+				}
+				if a.opts.root != "" {
+					return usageError("--all-projects reads the home store; --root selects a checkout, so it cannot be combined with --all-projects")
+				}
+				return a.taskListAllProjects(mode, statuses, labels, priorities, efforts, sortField, reverse, fields, cmd.Flags().Changed("fields"))
+			}
+			if cmd.Flags().Changed("fields") {
+				return usageError("--fields requires --all-projects")
+			}
 			if err := a.detectRoot(); err != nil {
 				return err
 			}
@@ -359,6 +378,10 @@ func (a *app) taskListCommand(use string, aliases []string, short string, mode s
 		cmd.Flags().StringSliceVar(&statuses, "status", nil, "Filter tasks by status; valid: Open, Pending, In Progress, Blocked, Tracking, Completed, Cancelled (comma-separated or repeatable)")
 		cmd.Flags().StringSliceVar(&priorities, "priority", nil, "Filter tasks by priority; valid: P0, P1, P2, P3, P4 (comma-separated or repeatable)")
 		cmd.Flags().StringSliceVar(&efforts, "effort", nil, "Filter tasks by effort; valid: XS, S, M, L, XL (comma-separated or repeatable)")
+	}
+	if mode == "all" || mode == "ready" {
+		cmd.Flags().BoolVar(&allProjects, "all-projects", false, "List tasks from every project in the home store; read-only and cannot combine with --project or --root")
+		cmd.Flags().StringVar(&fields, "fields", "", "Comma-separated fields for --all-projects output: project,id,status,priority,effort,title,depends_on,updated")
 	}
 	cmd.Flags().StringSliceVar(&labels, "label", nil, "Filter tasks by label; all labels must match (comma-separated or repeatable)")
 	cmd.Flags().StringVar(&sortField, "sort", "", "Sort by priority, id, created, updated, effort, status, or title (default priority)")

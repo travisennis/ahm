@@ -117,6 +117,52 @@ requires `--sort` because the grouping is not a selected sort order.
 
 `task next` always selects the highest-priority ready task without sort flags.
 
+## Cross-Store Listings
+
+`task list --all-projects` and `task ready --all-projects` read every project
+in the home-store registry in one invocation. The command is read-only and
+works from any directory, including one outside a managed repository; it does
+not read a checkout, run Git, write records, or regenerate indexes.
+
+Without `--fields`, text and `--plain` prefix each task ID with its project key
+(`project-key/id`) and keep the existing task line shape. `--json` emits the
+usual task objects with an added `project` field; each JSON `path` stays
+store-relative to that project (`store:tasks/active/001.md`).
+
+`--fields <comma-separated>` projects the output to
+`project,id,status,priority,effort,title,depends_on,updated`. The requested
+order is preserved. `project` is always emitted first, even when omitted, so a
+row never loses its identity. Text output renders an aligned header and one row
+per task; `--plain` renders tab-separated rows with no header; `--json` emits
+an array of objects in the selected field order. `depends_on` is a
+comma-separated list in text and an array (never `null`) in JSON; an empty
+text value renders as `-`. When no task matches, text and `--plain` print the
+usual `No tasks found.` or `No ready tasks.` message instead of a header.
+
+Without `--sort`, the default order is project key, then priority, then task
+ID. An explicit `--sort` replaces the project grouping; the project key remains
+the final tie-breaker, and `--reverse` reverses the complete selected order.
+`task ready --all-projects` computes readiness inside each project before
+applying its label filter, so dependencies and child tasks never cross store
+boundaries.
+
+`--all-projects` is mutually exclusive with `--project`. Combining it with
+`--root` is a usage error (exit 2), because `--root` selects a checkout while
+`--all-projects` reads the store registry. `--fields` requires
+`--all-projects` and is available on `task list` and `task ready`, not on
+`task blocked`.
+
+A registered project whose store directory is missing, unreadable, or not a
+directory warns and is skipped. A directory under `<store>/projects/` that no
+registry entry names also warns, and an unreadable projects directory warns
+without hiding the registry entries that can still be read. Malformed task
+files warn per project; valid records from that project still appear. The
+command exits 0 when the registry is empty or at least one project store was
+readable. A registry read failure,
+or a run in which the registry names at least one project and none could be
+read, is a runtime failure (exit 1). Cross-store dependencies, mutations,
+export, import, and store pruning are out of scope.
+
 ## Malformed Task Resilience
 
 List-like commands (`task list`, `task ls`, `task ready`, `task blocked`,
@@ -347,10 +393,24 @@ Lists parsed tasks.
   across labels.
 - `--priority`, `--effort`: filter by enum value.
 - `--sort <field>`, `--reverse`: see shared sorting above.
-- `--json`: emits parsed task structs with lowercase snake_case keys.
-- `--plain`: ignored. `task list` has custom text output, so the task lines
-  print unchanged; `--json` is the machine-readable mode (see the
-  [global contract](global-contract.md#output-modes)).
+- `--all-projects`: lists every registered project's records from the home
+  store; see [Cross-Store Listings](#cross-store-listings). It is mutually
+  exclusive with `--project` and cannot combine with `--root`.
+- `--fields`: selects `project,id,status,priority,effort,title,depends_on,updated`
+  for `--all-projects` output; requires `--all-projects` and always includes
+  `project` first.
+- `--json`: emits parsed task structs with lowercase snake_case keys. With
+  `--all-projects`, each object gains a `project` field, and with `--fields`
+  the selected fields are emitted in the requested order with `project`
+  always first.
+- `--plain`: ignored in single-project mode. With `--all-projects` and no
+  `--fields`, the task lines print unchanged; with `--fields`, it prints
+  tab-separated rows without a header.
+
+With `--all-projects`, the status, label, priority, and effort filters apply
+across every selected store. The default order is project key, then priority,
+then task ID; `--sort` replaces the project grouping and uses the project key
+as the final tie-breaker.
 
 ### `task ready`
 
@@ -362,7 +422,11 @@ work), sorted by priority.
 **Guarantees:**
 
 - Same `--label`, `--sort`, `--reverse`, and `--json` flags as `task list`;
-  `--plain` is ignored here too.
+  `--plain` behaves as it does there.
+- `--all-projects` and `--fields` behave as they do for `task list`; readiness
+  is computed inside each project before the label filter, so dependencies and
+  child tasks never cross stores. See
+  [Cross-Store Listings](#cross-store-listings).
 
 ### `task blocked`
 

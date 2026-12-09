@@ -37,6 +37,7 @@ ahm store path
 ahm status
 ahm task create "Add release workflow" --priority P2 --effort M --labels type:task,area:ci
 ahm task ready
+ahm task ready --all-projects --fields project,id,status,priority,effort,title
 ahm task show 001
 ahm adr create "Records only" --status accepted
 ahm prime
@@ -60,6 +61,11 @@ Set the absolute `AHM_HOME` environment variable to override the default
 records until they opt in with `ahm store migrate --to home`; new projects
 initialize in home mode by default. `ahm store path` reports the resolved
 location.
+
+`task list --all-projects` and `task ready --all-projects` read every project
+in the store registry in one read-only invocation. IDs are project-qualified;
+`--fields` selects a compact column set. The command needs no checkout and
+writes nothing.
 
 For the full command, flag, output, and task-file contract, start with
 [`docs/cli.md`](docs/cli.md).
