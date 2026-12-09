@@ -86,7 +86,10 @@ func TestStoreMigrateDryRunPreviewsWithoutWriting(t *testing.T) {
 	home := setStoreHome(t)
 	root := migratedProject(t)
 	before := snapshotTree(t, filepath.Join(root, ".ahm"))
-	adrBefore := snapshotTree(t, filepath.Join(root, "docs"))
+	docsDir := filepath.Join(root, "docs")
+	if _, err := os.Stat(docsDir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the fixture started with a docs directory: %v", err)
+	}
 
 	stdout, stderr, code := runCLI(t, "--root", root, "--dry-run", "store", "migrate", "--to", "home")
 	if code != 0 {
@@ -104,7 +107,9 @@ func TestStoreMigrateDryRunPreviewsWithoutWriting(t *testing.T) {
 		"  .ahm/tasks/active/001.md",
 	)
 	assertTreeUnchanged(t, filepath.Join(root, ".ahm"), before)
-	assertTreeUnchanged(t, filepath.Join(root, "docs"), adrBefore)
+	if _, err := os.Stat(docsDir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the dry run created %s: %v", docsDir, err)
+	}
 	assertStoreAbsent(t, home)
 	if status := git(t, root, "status", "--short"); status != "" {
 		t.Errorf("the dry run changed the working tree:\n%s", status)

@@ -84,16 +84,16 @@ func TestFreshInitDefaultsToTheHomeStore(t *testing.T) {
 		"  store:tasks/active",
 		"  store:tasks/completed",
 		"  store:tasks/cancelled",
-		"  docs/adr",
 		"indexes:",
 		"  store:tasks/index.md",
 		"  store:tasks/active/index.md",
 	)
 	assertNotContains(t, stdout, "AGENTS.md", ".agents/TASKS.md")
 	assertNotContains(t, stdout, ".ahm/.tasks", ".ahm/.research", ".ahm/exec-plans")
-	// With no ADR records there is no generated ADR index to create.
-	if _, err := os.Stat(filepath.Join(root, "docs", "adr", "index.md")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("init created docs/adr/index.md without any ADRs: %v", err)
+	// With no ADR records there is no ADR directory or generated index to
+	// create; the first ADR write creates both.
+	if _, err := os.Stat(filepath.Join(root, "docs", "adr")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("init created docs/adr without any ADRs: %v", err)
 	}
 
 	config := mustRead(t, filepath.Join(root, ".ahm", "config.json"))
@@ -185,15 +185,15 @@ func TestInitOnExistingConfigurationKeepsTheProjectLayout(t *testing.T) {
 	assertContainsAll(t, stdout,
 		"directories:",
 		"  .ahm/tasks/active",
-		"  docs/adr",
 		"indexes:",
 		"  .ahm/tasks/index.md",
 		"  .ahm/tasks/active/index.md",
 	)
 	assertNotContains(t, stdout, "store:")
-	// A project with no ADR records is installed without creating an ADR index.
-	if _, err := os.Stat(filepath.Join(root, "docs", "adr", "index.md")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("project-mode init created docs/adr/index.md without any ADRs: %v", err)
+	// A project with no ADR records is installed without an ADR directory or
+	// index; the first ADR write creates both.
+	if _, err := os.Stat(filepath.Join(root, "docs", "adr")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("project-mode init created docs/adr without any ADRs: %v", err)
 	}
 	if got := mustRead(t, configPath); got != before {
 		t.Errorf("init rewrote a configuration that predates the store:\nbefore: %s\nafter:  %s", before, got)
@@ -482,7 +482,6 @@ func TestInitDryRunPreviewsWritesWithoutWriting(t *testing.T) {
 		"  store:.gitignore",
 		"directories:",
 		"  store:tasks/active",
-		"  docs/adr",
 		"indexes:",
 		"  store:tasks/index.md",
 	} {

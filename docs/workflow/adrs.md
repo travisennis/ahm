@@ -129,7 +129,7 @@ Use `ahm adr create --body-file <path>` for a fully custom body; `ahm` still own
 
 ## ahm adr Commands
 
-All ADR management commands operate on the `docs/adr/` directory and regenerate `docs/adr/index.md`.
+All ADR management commands operate on the `docs/adr/` directory and regenerate `docs/adr/index.md`. The directory and index are created by the first ADR write; `ahm init` and `ahm prime` do not create an empty `docs/adr/`.
 
 | Command | Purpose |
 | ------- | ------- |

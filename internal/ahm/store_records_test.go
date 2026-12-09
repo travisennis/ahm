@@ -158,7 +158,7 @@ func TestHomeModeKeepsTaskRecordsInTheStore(t *testing.T) {
 		"created:",
 		"  .ahm/.gitignore",
 		"  store:.gitignore",
-		"directories:\n  store:tasks/active\n  store:tasks/completed\n  store:tasks/cancelled\n  docs/adr\n",
+		"directories:\n  store:tasks/active\n  store:tasks/completed\n  store:tasks/cancelled\n",
 		"indexes:",
 		"  store:tasks/index.md",
 	)
@@ -166,9 +166,9 @@ func TestHomeModeKeepsTaskRecordsInTheStore(t *testing.T) {
 	if _, err := os.Stat(projectRecords); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("home-mode init created %s: %v", projectRecords, err)
 	}
-	// No ADR records exist, so there is no ADR index to generate.
-	if _, err := os.Stat(filepath.Join(root, "docs", "adr", "index.md")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("home-mode init created docs/adr/index.md without any ADRs: %v", err)
+	// No ADR records exist, so there is no ADR directory or index to generate.
+	if _, err := os.Stat(filepath.Join(root, "docs", "adr")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("home-mode init created docs/adr without any ADRs: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(home, storeProjectsDirName)); err != nil {
 		t.Errorf("home-mode init did not create the store project directory: %v", err)
@@ -470,7 +470,7 @@ func TestHomeModeInitIsIdempotentAndDryRunWritesNothing(t *testing.T) {
 	assertContainsAll(t, stdout,
 		"created:",
 		"  store:.gitignore",
-		"directories:\n  store:tasks/active\n  store:tasks/completed\n  store:tasks/cancelled\n  docs/adr\n",
+		"directories:\n  store:tasks/active\n  store:tasks/completed\n  store:tasks/cancelled\n",
 		"indexes:",
 		"  store:tasks/index.md",
 	)

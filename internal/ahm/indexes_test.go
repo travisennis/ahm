@@ -474,7 +474,7 @@ func TestIndexWithMalformedADRPrintsWarning(t *testing.T) {
 		return runCLI(t, append([]string{"--root", root}, args...)...)
 	}
 
-	// Install the ahm workflow scaffold, which creates docs/adr/.
+	// Install the ahm workflow scaffold; writeADRFile creates docs/adr/ below.
 	setupAhmRepo(t, root)
 
 	// Write a valid ADR.

@@ -466,9 +466,10 @@ func (a *app) ensureWorkflowGitignore() error {
 	return nil
 }
 
-// ensureWorkflowDirs creates the record directories ahm owns and returns the
-// ones that were missing, which in dry-run mode are the ones a real run would
-// create.
+// ensureWorkflowDirs creates the task record directories ahm owns and returns
+// the ones that were missing, which in dry-run mode are the ones a real run
+// would create. It does not create docs/adr: the ADR directory belongs to ADR
+// records and is created by writeFileAtomic when the first ADR is written.
 func (a *app) ensureWorkflowDirs() ([]string, error) {
 	paths := a.workflowPaths()
 	// Each directory carries the label the report uses, so the reported path
@@ -477,7 +478,6 @@ func (a *app) ensureWorkflowDirs() ([]string, error) {
 		{paths.tasksBucketDir("active"), paths.displayPath(paths.tasksBucketDir("active"))},
 		{paths.tasksBucketDir("completed"), paths.displayPath(paths.tasksBucketDir("completed"))},
 		{paths.tasksBucketDir("cancelled"), paths.displayPath(paths.tasksBucketDir("cancelled"))},
-		{paths.adrDir(), "docs/adr"},
 	}
 	created := []string{}
 	for _, dir := range dirs {

@@ -25,7 +25,8 @@ from what ahm owns, so an up-to-date repository is left completely untouched.
 - Generated indexes are regenerated. The ADR index is written only while
   `docs/adr/` holds at least one ADR record: a repository that already has an
   empty or orphaned `docs/adr/index.md` keeps it unchanged, so delete the file
-  and commit the deletion.
+  and commit the deletion. `ahm init` and `ahm prime` do not create an empty
+  `docs/adr/` directory; the first ADR write creates it.
 - `--dry-run` previews every write without touching the filesystem.
 
 See [the workflow specification](../references/workflow-spec.md) for the

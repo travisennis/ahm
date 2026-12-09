@@ -224,14 +224,14 @@ func projectRoot(t *testing.T) string {
 }
 
 // setupAhmRepo creates minimal .ahm/ workflow state in root: .ahm/config.json
-// and the directory structure ahm installs.
+// and the task directories ahm installs. The ADR directory is intentionally not
+// created; writeADRFile creates it on demand for tests that need an ADR.
 func setupAhmRepo(t *testing.T, root string) {
 	t.Helper()
 	for _, dir := range []string{
 		".ahm/tasks/active",
 		".ahm/tasks/completed",
 		".ahm/tasks/cancelled",
-		"docs/adr",
 	} {
 		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
 			t.Fatal(err)

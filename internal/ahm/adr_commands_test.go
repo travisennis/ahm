@@ -10,6 +10,30 @@ import (
 	"testing"
 )
 
+func TestADRCreateCreatesDirectoryOnDemand(t *testing.T) {
+	root := t.TempDir()
+	stdout, stderr, code := runCLI(t, "--root", root, "init")
+	if code != 0 {
+		t.Fatalf("init exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs", "adr")); !os.IsNotExist(err) {
+		t.Fatalf("init created docs/adr without any ADRs: %v", err)
+	}
+
+	stdout, stderr, code = runCLI(t, "--root", root, "adr", "create", "First Decision")
+	if code != 0 || strings.TrimSpace(stdout) != "001" {
+		t.Fatalf("adr create stdout = %q, stderr = %q, code = %d", stdout, stderr, code)
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs", "adr")); err != nil {
+		t.Errorf("adr create did not create docs/adr: %v", err)
+	}
+	assertFileContainsAll(t, filepath.Join(root, "docs", "adr", "index.md"),
+		"# ADR Index",
+		"ADR-001",
+		"First Decision",
+	)
+}
+
 func TestADRCreateWritesParseableRecord(t *testing.T) {
 	root := t.TempDir()
 	stdout, stderr, code := runCLI(t, "--root", root, "init")

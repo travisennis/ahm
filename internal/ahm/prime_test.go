@@ -27,6 +27,22 @@ func newCommittedModeRepoWithMultipleTasks(t *testing.T, taskCount int) string {
 	return root
 }
 
+func TestPrimeDoesNotCreateADRDirectoryWithoutADRs(t *testing.T) {
+	root := t.TempDir()
+	setupAhmRepo(t, root)
+
+	stdout, stderr, code := runCLI(t, "--root", root, "prime")
+	if code != 0 {
+		t.Fatalf("prime exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(root, "docs", "adr")); !os.IsNotExist(err) {
+		t.Errorf("prime created docs/adr without any ADRs: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".ahm", "tasks", "active")); err != nil {
+		t.Errorf("prime did not prepare the task directories: %v", err)
+	}
+}
+
 func TestPrimePrintsSessionBriefing(t *testing.T) {
 	root := t.TempDir()
 	setupAhmRepo(t, root)

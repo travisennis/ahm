@@ -71,11 +71,13 @@ See ADR 018.
 Supported record mutations (`ahm task` lifecycle and metadata commands, and
 `ahm index` after hand edits to records) write task records and their generated
 indexes to the resolved records root. ADR records and `docs/adr/index.md`
-remain in the project root. The ADR index is generated only when `docs/adr/`
-holds at least one ADR record, so `ahm` creates no empty generated table for a
-project with none; an index left from an earlier ADR set is neither rewritten,
-validated, nor deleted once the last ADR is removed. `store migrate` is the only
-command that moves task records between the two records roots.
+remain in the project root. The `docs/adr/` directory itself is created by the
+first ADR write; `ahm init` and `ahm prime` do not create an empty one. The ADR
+index is generated only when `docs/adr/` holds at least one ADR record, so
+`ahm` creates no empty generated table for a project with none; an index left
+from an earlier ADR set is neither rewritten, validated, nor deleted once the
+last ADR is removed. `store migrate` is the only command that moves task
+records between the two records roots.
 
 `ahm` writes `.ahm/config.json` with repository-scoped workflow settings. The
 file is hand-edited: `ahm` deliberately has no `config` command, and

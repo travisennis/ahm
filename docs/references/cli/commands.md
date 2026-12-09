@@ -242,9 +242,10 @@ is present.
   generated task indexes and the records lock in `project` mode, and only the
   temp-file pattern in `home` mode, where the task indexes and the lock live in
   the store.
-- Generates `docs/adr/index.md` only when `docs/adr/` holds at least one ADR
-  record, so a project with no ADRs is installed without creating an empty ADR
-  index. An index left by an earlier release is left untouched.
+- Creates no `docs/adr/` directory or ADR index when the project has no ADR
+  records. The first `ahm adr create` creates the directory, and the index is
+  generated only when at least one ADR record exists. An index left by an
+  earlier release is left untouched.
 - There is no `--tasks-project` flag. A new repository that wants its records in
   the project runs `ahm store migrate --to project`, which writes the mode and
   needs no preceding `ahm init`.

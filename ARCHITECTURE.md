@@ -120,9 +120,10 @@ location map; this section describes what each group does.
   overrides them.
 - A repository has two roots: a project root that owns `.ahm/config.json` and
   `docs/adr/`, and a records root that owns task records and their generated
-  indexes. `workflow_paths.go` is the single definition of both, and every task
-  record path is derived from it rather than joined onto a root at the call
-  site.
+  indexes. `docs/adr/` is created by the first ADR write; `init` and `prime`
+  do not create an empty one. `workflow_paths.go` is the single definition of
+  both, and every task record path is derived from it rather than joined onto a
+  root at the call site.
 - The committed `tasks_location` key selects the layout: `project` keeps the
   records in the project, `home` resolves the store and puts the records, their
   generated indexes, the managed `.gitignore`, and the lock in the store's
