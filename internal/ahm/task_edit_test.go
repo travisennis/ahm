@@ -1021,6 +1021,7 @@ func TestTaskEditHelpDocumentsFlags(t *testing.T) {
 	assertContainsAll(t, stdout,
 		"--title", "--priority", "--effort", "--add-label", "--remove-label",
 		"--external-ref", "--parent", "--clear-parent", "--body", "--body-file", "--section",
+		"--check", "--check-all", "--acceptance-note", "--acceptance-note-file",
 	)
 }
 

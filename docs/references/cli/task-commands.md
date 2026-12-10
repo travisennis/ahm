@@ -269,6 +269,10 @@ is reachable.
 | `-b, --body` | Replace the body, or one section when `--section` is set. |
 | `-F, --body-file` | Read the replacement body from a file, or `-` for stdin. |
 | `--section <name>` | Scope `--body`/`--body-file` to one `##` section instead of the whole body. |
+| `--check <text>` | Check the unchecked acceptance item matching `<text>`; repeatable. |
+| `--check-all` | Check every unchecked acceptance item. |
+| `--acceptance-note <text>` | Append a one-line note to the acceptance section. |
+| `--acceptance-note-file <path>` | Read the note from a file, or `-` for stdin. |
 
 **Guarantees:**
 
@@ -299,6 +303,46 @@ is reachable.
   a protected heading is judged by the same rule: a new same-named heading placed
   ahead of the record's existing ones is refused, and one placed after them is
   allowed.
+- `--check` and `--check-all` operate only inside the first acceptance section,
+  recognized case-insensitively as a `##` or `###` heading named `Acceptance
+  Notes`, `Acceptance Criteria`, or `Acceptance`. A second acceptance heading at
+  the same or a higher level ends that section and is left alone; a nested `###`
+  heading remains inside it. Fenced and indented code blocks are opaque, so a
+  checkbox-looking line inside code is not an item. `--check-all` marks every
+  unchecked `- [ ]` or `* [ ]` item; an already checked item is unchanged.
+- `--check` matches the trimmed item text exactly first. If no item matches
+  exactly, a unique substring may match. Ambiguity is judged over the unchecked
+  items in the selected tier: exact matches when any exist, otherwise substring
+  matches. Any number of checked matches in the selected tier is a no-op. A
+  query that matches no item at all is a usage error that names the candidate
+  items; the command never guesses. Repeating a check is idempotent. `--check`
+  may be repeated to name several items.
+- `--acceptance-note` appends one line under the first `##` or `###` heading
+  named `Acceptance Notes`. If that heading is missing, it creates a level-2
+  `## Acceptance Notes` heading before the first level-2 `## Comments` heading,
+  or at the end when there is no Comments heading, even when an `## Acceptance
+  Criteria` section exists. A nested `### Comments` heading is not an insertion
+  anchor, so the new section cannot re-parent it. The note is separated from
+  existing section content and from the following heading by blank lines. The
+  record's existing terminal newline run is kept, including the canonical final
+  blank line; a record with no final newline is normalized to one. An identical
+  trimmed note already in the section reports `unchanged`. Use
+  `--acceptance-note` when appending a note; `--section` remains the general
+  whole-section replacement and cannot be combined with these acceptance flags.
+  `--acceptance-note-file` reads the same one-line note from a file, or `-` for
+  stdin. A trailing newline is accepted; an interior newline, an empty value, a
+  Markdown heading or bare heading marker, a checklist marker, or a code fence
+  is a usage error.
+- Acceptance-only edits patch the raw record: the checked marker characters,
+  the appended note lines, and the `updated` timestamp are the only changed
+  bytes. Consistent CRLF line endings, unknown front-matter fields,
+  `## Comments`, and `## Cancellation Reason` are preserved. Combining an
+  acceptance flag with a field flag is allowed, but the combined edit uses the
+  canonical record renderer, so byte-for-byte preservation applies to
+  acceptance-only edits.
+- Acceptance flags are mutually exclusive with `--body`, `--body-file`, and
+  `--section`, and `--check` is mutually exclusive with `--check-all`.
+  `--acceptance-note` and `--acceptance-note-file` are mutually exclusive.
 - `edit` never moves a record between buckets and never rewrites `status` or
   `depends_on`; `task accept|start|complete|cancel|reopen|block|unblock` and
   `task dep add|remove` remain the only writers of those fields and keep their
@@ -319,7 +363,9 @@ is reachable.
   acquired is preserved.
 - `--dry-run` prints the record path and a per-field diff (`<id> priority: P2 ->
   P1`) and writes nothing. `--json` returns the record plus a `changed` array of
-  the field names that changed, empty on the unchanged path.
+  the field names that changed, empty on the unchanged path. Acceptance changes
+  add an `acceptance` object with `checked` item texts and an appended `note`;
+  the object is omitted when the acceptance part was a no-op.
 
 **Refusals (exit code 2, `--force` where noted):**
 
@@ -328,6 +374,13 @@ is reachable.
 - `--body` with `--body-file`, `--section` with neither, `--parent` with
   `--clear-parent`, an empty `--title`, a newline in `--title` or
   `--external-ref`, and an unsupported `--priority` or `--effort`.
+- `--check` with `--check-all`; either check flag with `--body`, `--body-file`,
+  or `--section`; and `--acceptance-note` with `--acceptance-note-file`.
+  `--check` and `--acceptance-note` with an empty value, a newline in a check,
+  or a newline in a note are usage errors. A note beginning with a Markdown
+  heading or bare heading marker, a checklist marker, or a code fence is
+  refused so the note cannot open a section or code block. A check against a
+  missing acceptance section is a usage error.
 - `--add-label <label>` where no record carries `<label>`. The message names the
   label and points at `ahm task labels` and `task create --labels`. `--force`
   does not override this; it is a usage error, not a write guard, and it is
@@ -367,6 +420,9 @@ is reachable.
 $ ahm task edit 270 --priority P1 --effort S
 270 updated (priority, effort)
 
+$ ahm task edit 270 --check-all --acceptance-note "Tests pass."
+270 updated (acceptance)
+
 $ ahm task edit 270 --priority P1
 270 unchanged
 ```
@@ -377,6 +433,11 @@ $ ahm task edit 270 --priority P1
 $ ahm --dry-run task edit 270 --priority P1
 270 edit: store:tasks/active/270.md
 270 priority: P2 -> P1
+
+$ ahm --dry-run task edit 270 --check "Verify parser" --acceptance-note "Done."
+270 edit: store:tasks/active/270.md
+270 acceptance check: Verify parser
+270 acceptance note: Done.
 ```
 
 ### `task list` / `task ls`

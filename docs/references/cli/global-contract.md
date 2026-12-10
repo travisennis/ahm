@@ -235,7 +235,9 @@ mode:
 - `task create` prints the created task ID.
 - `task edit` prints `<id> updated (<fields>)` on a write, `<id> unchanged`
   when every supplied flag already matches, or, in `--dry-run`, the record
-  path followed by a `<id> <field>: <from> -> <to>` line per changed field.
+  path followed by a `<id> <field>: <from> -> <to>` line per changed field and
+  an `<id> acceptance check:` or `<id> acceptance note:` line per acceptance
+  change.
 - `task list`, `task ready`, `task blocked`, and `task next` print task lines.
   With `--all-projects`, `task list` and `task ready` prefix each ID with its
   project key; `--fields` switches to an aligned table, and `--plain` switches

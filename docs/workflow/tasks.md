@@ -133,10 +133,13 @@ Prefer commands for front matter and status changes so file placement and
 indexes remain consistent.
 
 Before completion, replace placeholder or unchecked Acceptance Notes with the
-actual outcome and verification. `ahm task complete` warns about incomplete
-acceptance notes. Set `"strict_acceptance": true` in `.ahm/config.json` to block
-completion unless the issue is fixed or `--force` is explicitly used. The
-command moves the task, updates eligible dependents, and regenerates indexes.
+actual outcome and verification. Use `ahm task edit <id> --check <item>` or
+`--check-all` to mark items and `--acceptance-note <text>` to append a note;
+those flags target the acceptance section without reconstructing the whole
+body. `ahm task complete` warns about incomplete acceptance notes. Set
+`"strict_acceptance": true` in `.ahm/config.json` to block completion unless
+the issue is fixed or `--force` is explicitly used. The command moves the task,
+updates eligible dependents, and regenerates indexes.
 
 Cancellation requires a reason. `ahm task cancel` records it, moves the task,
 and regenerates indexes.

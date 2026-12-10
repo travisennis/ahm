@@ -46,6 +46,14 @@ type taskEditArgs struct {
 
 	addLabels    []string // parsed --add-label values, validated before the lock
 	removeLabels []string // parsed --remove-label values, validated before the lock
+
+	checkValues        []string // raw --check flag values, trimmed before the lock
+	checks             []string // parsed --check values, validated before the lock
+	checkAll           bool
+	acceptanceNote     string
+	acceptanceNoteFile string
+	acceptance         string // resolved --acceptance-note text, validated before the lock
+	hasAcceptanceNote  bool
 }
 
 // taskEditChange is one changed field, in report order.
@@ -59,13 +67,22 @@ type taskEditChange struct {
 // text output. `Changed` always renders as an array, empty on the unchanged
 // path, so an agent can assert on it without a null check.
 type taskEditReport struct {
-	ID      string           `json:"id"`
-	Path    string           `json:"path"`
-	DryRun  bool             `json:"dry_run,omitempty"`
-	Updated bool             `json:"updated"`
-	Changed []string         `json:"changed"`
-	Changes []taskEditChange `json:"changes,omitempty"`
-	Task    *Task            `json:"task,omitempty"`
+	ID         string                    `json:"id"`
+	Path       string                    `json:"path"`
+	DryRun     bool                      `json:"dry_run,omitempty"`
+	Updated    bool                      `json:"updated"`
+	Changed    []string                  `json:"changed"`
+	Changes    []taskEditChange          `json:"changes,omitempty"`
+	Acceptance *taskEditAcceptanceReport `json:"acceptance,omitempty"`
+	Task       *Task                     `json:"task,omitempty"`
+}
+
+// taskEditAcceptanceReport names the acceptance items a targeted edit changed.
+// A checked item is the item text without its marker, and Note is the appended
+// note. Both are omitted when that part of the edit was a no-op.
+type taskEditAcceptanceReport struct {
+	Checked []string `json:"checked,omitempty"`
+	Note    string   `json:"note,omitempty"`
 }
 
 // RenderText implements the textRenderer interface for taskEditReport. A real
@@ -95,6 +112,18 @@ func (r taskEditReport) RenderText(w io.Writer) error {
 				return err
 			}
 		}
+		if r.Acceptance != nil {
+			for _, item := range r.Acceptance.Checked {
+				if err := write("%s acceptance check: %s", r.ID, item); err != nil {
+					return err
+				}
+			}
+			if r.Acceptance.Note != "" {
+				if err := write("%s acceptance note: %s", r.ID, r.Acceptance.Note); err != nil {
+					return err
+				}
+			}
+		}
 		return nil
 	}
 	return write("%s updated (%s)", r.ID, strings.Join(r.Changed, ", "))
@@ -119,11 +148,19 @@ The ## Comments and ## Cancellation Reason sections are owned by task comment
 and task cancel. Use --section to rewrite any other section; a whole-body
 replacement that would drop one of those sections is refused unless --force.
 
+--check and --check-all target unchecked items under the acceptance section.
+--acceptance-note appends a one-line note under the first Acceptance Notes
+heading (## or ###), creating ## Acceptance Notes before ## Comments when
+absent. An acceptance-only edit preserves the rest of the record byte for byte;
+these flags cannot be combined with --body, --body-file, or --section.
+
 Examples:
   ahm task edit 270 --priority P1 --effort S
   ahm task edit 270 --add-label area:docs --remove-label area:cli
   ahm task edit 270 --section "Fix Direction" --body "Change the parser."
   ahm task edit 270 --body-file body.md
+  ahm task edit 270 --check "Verify the parser" --acceptance-note "Tested."
+  ahm task edit 270 --check-all
   ahm --dry-run task edit 270 --title "New title"`,
 		Args: exactArgs(1, "task edit requires an id\n  ahm task edit <id> [flags]"),
 		RunE: func(cmd *cobra.Command, positional []string) error {
@@ -146,13 +183,18 @@ Examples:
 	cmd.Flags().StringVarP(&args.body, "body", "b", "", "Replacement body text; exclusive with --body-file")
 	cmd.Flags().StringVarP(&args.bodyFile, "body-file", "F", "", "Replacement body from a file (or - for stdin)")
 	cmd.Flags().StringVar(&args.section, "section", "", "Scope --body/--body-file to this heading instead of the whole body")
+	cmd.Flags().StringArrayVar(&args.checkValues, "check", nil, "Check the unchecked acceptance item matching this text; repeatable")
+	cmd.Flags().BoolVar(&args.checkAll, "check-all", false, "Check every unchecked item in the acceptance section")
+	cmd.Flags().StringVar(&args.acceptanceNote, "acceptance-note", "", "Append a one-line note to the acceptance section")
+	cmd.Flags().StringVar(&args.acceptanceNoteFile, "acceptance-note-file", "", "Append a one-line acceptance note from a file (or - for stdin)")
 	return cmd
 }
 
 // taskEditFlags are the mutation flags `task edit` accepts, in help order.
 var taskEditFlags = []string{
 	"title", "priority", "effort", "add-label", "remove-label", "external-ref",
-	"parent", "clear-parent", "body", "body-file", "section",
+	"parent", "clear-parent", "body", "body-file", "section", "check",
+	"check-all", "acceptance-note", "acceptance-note-file",
 }
 
 // taskEditSetFlags records which flags the caller actually supplied, so an
@@ -175,6 +217,14 @@ var taskEditPreLockHook = func() {}
 
 func (a *app) taskEdit(args taskEditArgs) error {
 	if err := validateTaskEditArgs(args); err != nil {
+		return err
+	}
+	checks, err := parseTaskEditChecks(args)
+	if err != nil {
+		return err
+	}
+	args.checks = checks
+	if err := a.resolveTaskEditAcceptanceNote(&args); err != nil {
 		return err
 	}
 	addLabels, removeLabels, err := validateTaskEditLabels(args)
@@ -219,6 +269,9 @@ func (a *app) taskEditLocked(args taskEditArgs, task Task, body string, hasBody 
 	defer a.emitWarnings()
 	if err := a.validateTaskEditAddedLabels(args.addLabels); err != nil {
 		return err
+	}
+	if taskEditHasAcceptance(args) {
+		return a.taskEditAcceptanceLocked(args, task)
 	}
 	paths := a.workflowPaths()
 
@@ -283,6 +336,18 @@ func validateTaskEditArgs(args taskEditArgs) error {
 	}
 	if args.set["body"] && args.set["body-file"] {
 		return usageError("task edit supports --body or --body-file, not both")
+	}
+	if args.set["check"] && args.set["check-all"] {
+		return usageError("task edit supports --check or --check-all, not both")
+	}
+	if taskEditHasAcceptance(args) && (args.set["body"] || args.set["body-file"] || args.set["section"]) {
+		return usageError("task edit acceptance flags cannot be combined with --body, --body-file, or --section")
+	}
+	if args.set["acceptance-note"] && args.set["acceptance-note-file"] {
+		return usageError("task edit supports --acceptance-note or --acceptance-note-file, not both")
+	}
+	if args.set["acceptance-note-file"] && args.acceptanceNoteFile == "" {
+		return usageError("task edit --acceptance-note-file cannot be empty")
 	}
 	if args.set["body-file"] && args.bodyFile == "" {
 		return usageError("task edit --body-file cannot be empty")
@@ -459,6 +524,7 @@ func taskEditUsageLine() string {
 		"  ahm task edit <id> --add-label <labels> | --remove-label <labels>",
 		"  ahm task edit <id> --parent <id> | --clear-parent",
 		"  ahm task edit <id> [--section <name>] --body <text> | --body-file <file>",
+		"  ahm task edit <id> --check <item> | --check-all [--acceptance-note <text>]",
 	}, "\n")
 }
 

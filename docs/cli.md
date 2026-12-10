@@ -81,7 +81,13 @@ field alone when the flag is omitted. It refuses to write the `## Comments` and
 `## Cancellation Reason` body sections, which `task comment` and `task cancel`
 own, and it never writes `status` or `depends_on`. `--add-label` accepts only
 labels some record already carries (see `task labels`); a new label enters
-through `task create --labels`.
+through `task create --labels`. Targeted acceptance edits are available too:
+`--check <item>` and `--check-all` mark unchecked acceptance items, and
+`--acceptance-note`/`--acceptance-note-file` append a one-line note. These edit
+only the acceptance section on an acceptance-only invocation; `--check`
+prefers exact trimmed item text and falls back to a unique substring, with no
+match or an ambiguous match reported as a usage error. See the
+[task command reference](references/cli/task-commands.md#task-edit-id-flags).
 
 `ahm adr next [--all-worktrees] [--min N]` previews the ID `ahm adr create`
 would allocate, and `create` accepts the same allocation flags. The default is
