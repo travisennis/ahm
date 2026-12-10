@@ -118,9 +118,10 @@ Finding codes:
 | `metadata_missing` | Workflow metadata `.ahm/config.json` is missing. |
 | `metadata_corrupt` | Workflow metadata exists but cannot be read or parsed. |
 | `task_records_in_project` | A task record is still in `.ahm/tasks/` while `tasks_location` is `home`, so no command reads it. This is an error-tier finding. |
+| `task_record_outside_bucket` | A file that parses as a task record with a front-matter `id` matching its filename stem, but that sits inside the ahm-owned state directory that contains the records root (`.ahm/` in project mode or the store's project directory in `home` mode) outside the `active`, `completed`, and `cancelled` buckets, including in a subdirectory of a bucket, so no command reads it. This error-tier finding names the record path and the bucket to move it to; move it manually and run `ahm index`. A record under an older `.ahm/.tasks/` layout is reported the same way. |
 | `store_dir_unreadable` | The configured home store's task records directory is missing or unreadable, so the task list cannot be read. This is an error-tier finding. |
 | `store_key_changed` | The project's derived store key no longer matches a registry entry that claims the checkout's resolved path, that entry still holds task records, and the current key's records directory holds none. One error-tier finding is reported per stale entry; each names both keys, the record count, and the manual repair (`ahm store list`, move the records, `ahm index`, `ahm store unregister --project <old-key>`), and it suppresses `store_dir_unreadable` for the missing directory it explains. |
-| `task_dir_unreadable` | A task bucket directory could not be read. |
+| `task_dir_unreadable` | A task directory could not be read: a bucket, or another directory scanned for records outside the buckets. The finding path names the unreadable directory, except that an unreadable bucket is reported against the records root. |
 | `task_unreadable` | A task file could not be read. |
 | `task_missing_field` | Task front matter is missing a required field. |
 | `task_malformed` | A task could not be parsed or has unsupported enum values. |

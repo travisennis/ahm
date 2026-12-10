@@ -213,6 +213,9 @@ exist. The entry point for agent sessions.
 - Reports the error-tier `store_key_changed` finding when the derived store key
   moved away from a registry entry that still holds a backlog, without exiting
   nonzero.
+- Reports the error-tier `task_record_outside_bucket` finding for a task record
+  outside the three buckets in the ahm-owned state directory that contains the
+  records root, without exiting nonzero.
 - `--dry-run` previews index regeneration and does not write files or create
   store state.
 
@@ -235,6 +238,9 @@ validation scopes by default.
   installed.
 - Reports the error-tier `store_key_changed` finding when the derived store key
   moved away from a registry entry that still holds a backlog, and exits 1.
+- Reports the error-tier `task_record_outside_bucket` finding for a task record
+  outside the three buckets in the ahm-owned state directory that contains the
+  records root, and exits 1.
 - See `docs/references/workflow-spec.md` for validation scopes and finding codes.
 - See `task-file-format.md` for the full validation finding code catalog.
 
@@ -250,7 +256,10 @@ state.
   `store` block. A home-mode store failure appears in its validation findings
   as `store_dir_unreadable`, except when the missing directory is explained by
   the error-tier `store_key_changed` finding, which names both keys, the record
-  count, and the manual repair. The command exits 1 for either finding.
+  count, and the manual repair. The command exits 1 for either finding. It also
+  reports the error-tier `task_record_outside_bucket` finding for a task record
+  outside the three buckets in the ahm-owned state directory that contains the
+  records root, and exits 1 for it.
 - Reports the effective `strict_acceptance` boolean and the resolved
   `records_mode` (`project` or `home`). `strict_acceptance` is `none` in text
   and `null` in JSON/plain when the committed configuration was not read — an

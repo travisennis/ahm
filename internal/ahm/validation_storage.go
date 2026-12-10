@@ -3,7 +3,9 @@ package ahm
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -29,9 +31,179 @@ func validateManagedFiles(root string, paths workflowPaths, report *validationRe
 		validateRecordLocation(paths, metaErr, report)
 	}
 	tasks := validateTaskFiles(paths, report)
+	validateTaskRecordsOutsideBuckets(paths, report)
 	validateTaskDuplicateIDs(paths, tasks, report)
 	validateTaskDuplicateTitles(paths, tasks, report)
 	return tasks
+}
+
+// pathIdentity is one known path in the filesystem. Identity, not only
+// spelling, matters: on a case-insensitive filesystem tasks/Active is the same
+// directory as tasks/active, and the task scan reads it through the lowercase
+// path.
+type pathIdentity struct {
+	path string
+	info os.FileInfo
+}
+
+func pathIdentityFor(path string) pathIdentity {
+	path = filepath.Clean(path)
+	// Lstat keeps a symlinked state path from being followed: the walk itself
+	// does not follow symbolic links, so the identity it compares must not
+	// either.
+	info, err := os.Lstat(path)
+	if err != nil {
+		info = nil
+	}
+	return pathIdentity{path: path, info: info}
+}
+
+func bucketIdentities(paths workflowPaths) []pathIdentity {
+	identities := make([]pathIdentity, 0, len(taskBuckets))
+	for _, bucket := range taskBuckets {
+		identities = append(identities, pathIdentityFor(paths.tasksBucketDir(bucket)))
+	}
+	return identities
+}
+
+func matchesPathIdentity(path string, identities []pathIdentity) bool {
+	clean := filepath.Clean(path)
+	var info os.FileInfo
+	for _, identity := range identities {
+		if clean == identity.path {
+			return true
+		}
+	}
+	for _, identity := range identities {
+		if identity.info == nil {
+			continue
+		}
+		if info == nil {
+			var err error
+			info, err = os.Lstat(path)
+			if err != nil {
+				return false
+			}
+		}
+		if os.SameFile(identity.info, info) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameFileAs(info os.FileInfo, path string) bool {
+	if info == nil {
+		return false
+	}
+	other, err := os.Lstat(path)
+	return err == nil && os.SameFile(info, other)
+}
+
+// validateTaskRecordsOutsideBuckets reports task records that sit inside the
+// ahm-owned state directory that contains the records root but outside the
+// active, completed, and cancelled buckets. No command reads a record there, so
+// the backlog silently loses it. The walk is scoped to .ahm in project mode and
+// the store's project directory in home mode. It descends through tasks/ and
+// the buckets themselves so a record in a subdirectory, including the nested
+// tasks/tasks/<bucket>/ shape, is found. A file directly inside a bucket is
+// skipped because the task scan reads it. Generated indexes, the lock
+// directory, retired state trees, and non-Markdown state files are skipped. A
+// file is a record only when it parses as a task and its front-matter id
+// matches its filename stem, mirroring adr_id_mismatch; a Markdown note without
+// that front matter is not a stranded record and is ignored.
+//
+// A directory the walk cannot read produces one finding and is skipped, so one
+// unreadable subdirectory cannot hide a record elsewhere in the owned root.
+func validateTaskRecordsOutsideBuckets(paths workflowPaths, report *validationReport) {
+	ownedRoot := filepath.Dir(paths.recordsRoot)
+	recordsRoot := filepath.Clean(paths.recordsRoot)
+	recordsRootInfo, _ := os.Lstat(recordsRoot)
+	lockDir := filepath.Clean(paths.lockDir())
+	lockDirs := []pathIdentity{pathIdentityFor(lockDir)}
+	buckets := bucketIdentities(paths)
+	// bucketDirNames records the spelling of each bucket directory the walk
+	// actually visits, so a direct child file is skipped even when the bucket
+	// was renamed only by case on a case-insensitive filesystem.
+	bucketDirNames := make(map[string]bool, len(buckets))
+	for _, bucket := range buckets {
+		bucketDirNames[bucket.path] = true
+	}
+	// The retired research and ExecPlan trees, and the retired task scaffold
+	// README, are project-owned now: ahm never inspects or reports them. They
+	// exist only under the project's .ahm, never in a store project directory.
+	// Keep these in step with the .ahm/ entries in retiredManagedFiles.
+	var retiredDirs []pathIdentity
+	var retiredFiles []pathIdentity
+	if !paths.inStore() {
+		for _, rel := range []string{"research", "exec-plans", ".research"} {
+			retiredDirs = append(retiredDirs, pathIdentityFor(filepath.Join(ownedRoot, rel)))
+		}
+		retiredFiles = append(retiredFiles, pathIdentityFor(filepath.Join(ownedRoot, "tasks", "README.md")))
+	}
+	// The callback never returns an error; SkipDir prunes a subtree and every
+	// other case continues the walk. WalkDir does not follow symbolic links,
+	// which keeps the walk inside the owned root; a symlinked state directory
+	// is therefore not scanned.
+	_ = filepath.WalkDir(ownedRoot, func(path string, entry fs.DirEntry, walkErr error) error {
+		clean := filepath.Clean(path)
+		if walkErr != nil {
+			// A directory removed while the walk ran is the same race a record
+			// read already tolerates: the next command sees the new state.
+			if errors.Is(walkErr, os.ErrNotExist) {
+				return nil
+			}
+			// The owned root, the records root, and a bucket already have their
+			// own findings: metadata_missing or store_dir_unreadable describes a
+			// missing root, and task_dir_unreadable describes an unreadable
+			// records root or bucket. Do not report the same failure twice.
+			if clean == ownedRoot || clean == recordsRoot || sameFileAs(recordsRootInfo, path) || bucketDirNames[clean] || matchesPathIdentity(path, buckets) {
+				return nil
+			}
+			if entry == nil || !entry.IsDir() {
+				return nil
+			}
+			display := paths.displayPath(path)
+			report.addError("task_dir_unreadable", display, fmt.Sprintf("could not read %s while checking for task records outside the buckets: %v", display, walkErr))
+			return fs.SkipDir
+		}
+		if entry.IsDir() {
+			if matchesPathIdentity(path, lockDirs) || matchesPathIdentity(path, retiredDirs) {
+				return fs.SkipDir
+			}
+			// Buckets are descended, not skipped: their direct child records
+			// are handled below, while a record in a bucket subdirectory is
+			// invisible to the task scan and must be found here.
+			if matchesPathIdentity(path, buckets) {
+				bucketDirNames[clean] = true
+			}
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			// A symlink, device, or other non-regular entry is not a record this
+			// validation reads; following a file symlink could leave the root.
+			return nil
+		}
+		if bucketDirNames[filepath.Dir(clean)] {
+			return nil
+		}
+		name := entry.Name()
+		if matchesPathIdentity(path, retiredFiles) || !strings.HasSuffix(name, ".md") || name == "index.md" {
+			return nil
+		}
+		data, err := report.cache.readFile(path)
+		if err != nil {
+			return nil
+		}
+		task, err := parseTaskFromData(data, path, "")
+		if err != nil || task.meta["id"] == "" || task.ID != strings.TrimSuffix(name, ".md") {
+			return nil
+		}
+		destination := paths.taskFile(bucketForStatus(task.Status), task.ID)
+		display := paths.displayPath(path)
+		report.addError("task_record_outside_bucket", display, fmt.Sprintf("a task record is outside the active, completed, and cancelled buckets, so no command reads it; move it to %s and run 'ahm index'", paths.displayPath(destination)))
+		return nil
+	})
 }
 
 // validateRecordLocation reports drift between the configured storage location

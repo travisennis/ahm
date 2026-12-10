@@ -349,12 +349,20 @@ cross-references within tasks, ADRs, and their generated indexes. They also
 report the home store's error-tier `task_records_in_project` finding when a
 task record remains under `.ahm/tasks/` while `tasks_location` is `home`, and
 `store_dir_unreadable` when the resolved store records directory is missing or
-unreadable. A project whose derived key no longer matches a registry entry
-that claims its resolved path reports the error-tier `store_key_changed`
-finding for each such entry that still holds task records while the current
-key holds none; each finding names both keys, the record count, and the manual
-repair, and it suppresses `store_dir_unreadable` for the missing directory the
-key change explains. Link discovery uses the current record root for tasks
+unreadable. They also report the error-tier `task_record_outside_bucket`
+finding when a file that parses as a task record and whose front-matter `id`
+matches its filename stem sits inside the ahm-owned state directory that
+contains the records root (the project's `.ahm/` in project mode or the
+store's project directory in `home` mode) outside the `active`, `completed`,
+and `cancelled` buckets, including in a bucket subdirectory; the finding names
+the record path and the bucket to move it to, and an unreadable subdirectory
+produces one finding without aborting the walk. A project whose derived key
+no longer matches a registry entry that claims its resolved path reports the
+error-tier `store_key_changed` finding for each such entry that still holds
+task records while the current key holds none; each finding names both keys,
+the record count, and the manual repair, and it suppresses
+`store_dir_unreadable` for the missing directory the key change explains.
+Link discovery uses the current record root for tasks
 plus ADR source files and, when ADR records exist, the generated ADR index
 under `docs/adr/`; it does not scan general project documentation or
 project-owned agent instructions.
