@@ -51,6 +51,7 @@ supersede
 ```
 
 ```text ahm-inventory store-subcommands
+adopt
 list
 migrate
 path
@@ -78,7 +79,7 @@ All non-task commands share these guarantees unless stated otherwise:
 
 - **`--dry-run`**: previews the operation without writing files. Supported by
   `init`, `index`, `adr create`, ADR lifecycle commands, `store path`,
-  `store unregister`, and `store migrate`.
+  `store unregister`, `store adopt`, and `store migrate`.
 - **`--json` / `--plain`**: structured output mode. Unsupported commands print
   text regardless of the flag.
 
@@ -256,7 +257,8 @@ state.
   `store` block. A home-mode store failure appears in its validation findings
   as `store_dir_unreadable`, except when the missing directory is explained by
   the error-tier `store_key_changed` finding, which names both keys, the record
-  count, and the manual repair. The command exits 1 for either finding. It also
+  count, and the `ahm store adopt --from <old-key>` repair. The command exits 1
+  for either finding. It also
   reports the error-tier `task_record_outside_bucket` finding for a task record
   outside the three buckets in the ahm-owned state directory that contains the
   records root, and exits 1 for it.
@@ -337,15 +339,17 @@ not manage record contents. See
 
 - In scope: observing and recording a project's store location (`store path`),
   moving records between the project and store layouts (`store migrate`),
-  removing a registry entry or a recorded path (`store unregister`), read-only
-  store inspection (`store list`), and registry maintenance that never touches
-  records. A store-scoped check is accepted in principle; it is not implemented
-  yet.
+  moving a named stale home-store entry's records into the current key
+  (`store adopt`), removing a registry entry or a recorded path
+  (`store unregister`), read-only store inspection (`store list`), and registry
+  maintenance that never touches records. A store-scoped check is accepted in
+  principle; it is not implemented yet.
 - Out of scope: `export`, `import`, `purge`, and anything else whose primary
   effect is on record contents. Moving or backing up a backlog between machines
   is a separate product question (task 256).
 - No store command creates, removes, or transforms record content; the only
-  change one makes to records is relocating them between the two layouts.
+  change one makes to records is relocating them between two home-store project
+  directories (`store adopt`) or between the two layouts (`store migrate`).
 
 ### `store list`
 
@@ -362,8 +366,9 @@ registered.
   code 2), and an `AHM_HOME` that exists and is not a directory exits 1.
 - Every registry entry is reported by key, sorted: its `kind` (`remote` or
   `path`), the store directory that holds its records, the recorded paths, its
-  `created` time (when recorded), and `migrated_from` when a `store migrate`
-  recorded one.
+  `created` time (when recorded), and `migrated_from` when a relocation
+  recorded one: a layout name after `store migrate`, or the source key after
+  `store adopt`.
 - Each recorded path is marked `exists` or `missing`, and an entry whose store
   directory is gone is marked the same way, because a stale mapping is the
   failure the command exists to surface. `store unregister` is the remedy.
@@ -388,6 +393,69 @@ registered.
   `path` with `exists`), `created` (when recorded), `migrated_from` (when set),
   and `records`. Absolute paths are emitted verbatim; text output abbreviates
   the home prefix.
+
+### `store adopt --from <key>`
+
+Moves a named stale home-store project key's task records into this checkout's
+current key. It is the repair for the error-tier `store_key_changed` finding
+when adding, removing, or repointing a remote changes the derived key.
+
+**Guarantees:**
+
+- `--from` is required and must name an exact registered source key. The
+  command never infers a source: `ahm store list` is the discovery surface. An
+  empty `--from` or an extra argument is a usage error (exit code 2), and the
+  current key is refused as a source.
+- The command is project-scoped and home-mode only. It refuses `--project` and
+  an unmanaged `--root`; a project-mode repository exits 1 with
+  `ahm store migrate --to home` as the remediation. A Git checkout without
+  `.ahm/config.json` resolves home and may adopt.
+- The source entry must claim this checkout's symlink-resolved path. A key that
+  does not is refused, so an unrelated backlog is never pulled in.
+- The command resolves both store directories, takes both record locks in
+  sorted path order, and re-reads the registry, state files, records, and
+  conflicts under them. A dry run takes no lock.
+- Each record is read, written atomically into the current key's directory, and
+  removed from the source only afterwards, never renamed. An interrupted run is
+  finished by repeating the same command; an identical destination record is
+  left untouched.
+- The current key's registry entry survives. A missing destination entry is
+  created with the current key's kind and directory and inherits the source
+  `created`; an existing entry keeps its `created`. The source `remotes` and
+  `paths` are folded in, the current remote spelling and resolved path are
+  recorded, `next_id` and `child_suffix_marks` are merged by maximum, and
+  `migrated_from` names the source key.
+- The destination entry and `migrated_from` are written before destination
+  index regeneration. Destination task indexes and the destination store
+  `.gitignore` are written, source task indexes are removed, and the source
+  entry is deleted last. The source store directory and its `project.json`
+  remain. Adoption does not rewrite `.ahm/.gitignore` or `docs/adr/index.md`.
+- A destination record with the same relative path and different bytes, or the
+  same ID in another bucket, is refused (exit code 1) with both paths named.
+  `--force` overwrites the first and moves the second beside its duplicate ID;
+  a record is never left in two places. A destination store directory that
+  another registry key claims is refused with no override.
+- A source entry with no records is finished only when the destination holds
+  records, the source has a state file, or the destination's `migrated_from`
+  names the source. Otherwise the command reports `no work` and leaves the
+  registry alone. A source entry already unregistered, with matching
+  `migrated_from` and an empty fallback directory, also reports no work.
+- After a successful real run, the command warns when other registry entries
+  still claim this checkout and hold records; detection does not report them
+  once the current key has records.
+- `--dry-run` runs the same planning pipeline, including conflict checks and the
+  destination index preview, but writes nothing and creates no store
+  directory, state file, index, or lock.
+- Unlike other store commands, the report and refusal messages render paths
+  relative to the store root (`store:projects/<dir>/tasks/...`) because both
+  ends are store project directories. `store migrate` keeps its
+  project-directory-relative rendering.
+- `--json` and `--plain` emit `from`, `to`, `moved` (source and destination
+  pairs), `written`, `removed`, `unregistered` (when this run deleted the entry,
+  or would on a preview), and `dry_run` on a preview. Text prints the same
+  actions; a run with nothing to do prints `no work: no records remain under
+  <key>`, and a source with no records but move evidence prints `adopt no
+  records from <from> to <to>` followed by the cleanup and unregister lines.
 
 ### `store path`
 
@@ -483,6 +551,7 @@ path from its entry. It edits the registry mapping only.
 
 Moves this project's task records between the project and the user-level home
 store. It is the only command that moves a record between the two layouts;
+`store adopt` moves records between two home-store project directories, and
 `task status` moves a record between buckets inside one layout.
 
 **Guarantees:**
@@ -572,7 +641,9 @@ store. It is the only command that moves a record between the two layouts;
   `written`, `removed`, `dry_run` (dry runs only), and the `deletions` or
   `additions` commit list. Text output prints the same actions, one per line,
   and abbreviates no path: a store path renders relative to the store project
-  directory, such as `store:tasks/active/001.md`.
+  directory, such as `store:tasks/active/001.md`. This differs from
+  `store adopt`, whose paths are relative to the store root because both sides
+  are store project directories.
 - A repeated run whose records already live in the destination — a repository
   whose configuration names it — reports no work
   and writes nothing, unless it finds the source's generated indexes or empty

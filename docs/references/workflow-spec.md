@@ -77,7 +77,8 @@ index is generated only when `docs/adr/` holds at least one ADR record, so
 `ahm` creates no empty generated table for a project with none; an index left
 from an earlier ADR set is neither rewritten, validated, nor deleted once the
 last ADR is removed. `store migrate` is the only command that moves task
-records between the two records roots.
+records between the two records roots; `store adopt` moves records between two
+home-store project directories after a derived key changes.
 
 `ahm` writes `.ahm/config.json` with repository-scoped workflow settings. The
 file is hand-edited: `ahm` deliberately has no `config` command, and
@@ -173,9 +174,12 @@ whole read-modify-write of `<store>/registry.json` and of a project's
 `project.json`, so two projects that record an observation concurrently both
 keep theirs and no interleaving of `store path` and `task create` can lower the
 persisted `next_id`. The record lock is always acquired first, and no command
-takes the record lock while holding the store-state lock. The lock is taken
-only where a store write happens, so `--dry-run` still creates no store at all
-and read-only commands take no lock.
+takes the record lock while holding the store-state lock. Adoption is the one
+command that holds two record locks: it acquires the source and destination
+locks in sorted path order and releases them in reverse, so two concurrent
+adoptions cannot deadlock. The lock is taken only where a store write happens,
+so `--dry-run` still creates no store at all and read-only commands take no
+lock.
 
 When the `--parent <id>` flag is provided, `ahm task create` allocates the next
 available lettered child ID under that parent (`137a`, `137b`, ..., `137z`) and
@@ -224,13 +228,42 @@ store-state lock, and each writer keeps the higher mark it sees, so a mark only
 moves up even against a writer that does not take the lock. A store or project
 file with a format version newer than this version is refused rather than
 partially read. The registry may also record observed remote spellings with
-credentials removed and `migrated_from`. `store unregister` removes one recorded
-path from an entry, or the entry itself; the store directory and the project's
-state file, including the task ID marks it holds, are left in place, so
-unregistering loses no record and a later `store path` re-registers the entry.
-Because the key is derived per command, adding, removing, or repointing a
-remote changes it without changing the repository. Validation surfaces a
-re-key that strands a backlog as the error-tier `store_key_changed` finding.
+credentials removed and `migrated_from`, which names the latest relocation
+provenance: a layout (`project` or `home`) after `store migrate`, or the source
+key after `store adopt`. `store unregister` removes one recorded path from an
+entry, or the entry itself; the store directory and the project's state file,
+including the task ID marks it holds, are left in place, so unregistering loses
+no record and a later `store path` re-registers the entry. Because the key is
+derived per command, adding, removing, or repointing a remote changes it
+without changing the repository. Validation surfaces a re-key that strands a
+backlog as the error-tier `store_key_changed` finding.
+
+`store adopt --from <key>` repairs that split. It requires the exact registered
+source key and refuses a source entry that does not claim the checkout's
+symlink-resolved path, so it never pulls in an unrelated backlog. It resolves
+the source and destination store directories, takes both record locks in
+sorted path order, and re-reads the registry, state files, records, and
+conflicts under them. Each record is read, written atomically into the current
+key's directory, and removed from the source only afterwards, never renamed.
+The current key's registry entry survives; a missing entry is created with the
+current key's kind and directory and inherits the source `created`, the source
+`remotes` and `paths` are folded in, the current observation is recorded,
+`next_id` and `child_suffix_marks` are merged by maximum, and `migrated_from`
+names the source key. The destination entry is written before destination
+index regeneration; destination task indexes and the destination store
+`.gitignore` are written, source task indexes are removed, and the source entry
+is deleted last. The source store directory and its `project.json` remain.
+Adoption writes nothing outside the destination store project directory except
+the registry, and it never touches `.ahm/.gitignore` or `docs/adr/index.md`.
+The same relative path with different bytes and the same ID in another bucket
+are refused unless `--force` is given, matching `store migrate`. A source with
+no records is finished only when the destination holds records, the source has
+a state file, or `migrated_from` already names it; otherwise the command
+reports no work and leaves the registry alone. A successful run warns about
+other registry entries that still claim the checkout and hold records, because
+the finding no longer fires once the current key has records. Repeating the
+command finishes every interruption, and `--dry-run` takes no lock and writes
+nothing.
 
 The committed `.ahm/config.json` selects the layout with `tasks_location`:
 `project` keeps records in the project, `home` resolves the store, and a
@@ -250,9 +283,13 @@ same store display in home mode, and in project mode they carry the record's own
 absolute path with forward slashes on every platform, matching the index links
 and the `store:` rendering so one payload never mixes separators. This field is
 canonicalized rather than byte-identical to the output before the home store
-(ADR 031). An operating-system error keeps its own text. The store's reporting
-commands, `ahm store path` and `ahm store list`, are the exceptions: they report
-absolute store paths, with `~` abbreviation in text output.
+(ADR 031). An operating-system error keeps its own text. `store adopt` is the
+path-rendering exception: its report and refusal messages render both sides
+relative to the store root (`store:projects/<dir>/tasks/...`) because two store
+project directories are involved. `store migrate` keeps its
+project-directory-relative rendering. The store's reporting commands, `ahm
+store path` and `ahm store list`, report absolute store paths, with `~`
+abbreviation in text output.
 
 A relative Markdown link in a task record resolves first against the record's
 own directory. If the target does not exist there, home mode retries against
@@ -359,9 +396,11 @@ the record path and the bucket to move it to, and an unreadable subdirectory
 produces one finding without aborting the walk. A project whose derived key
 no longer matches a registry entry that claims its resolved path reports the
 error-tier `store_key_changed` finding for each such entry that still holds
-task records while the current key holds none; each finding names both keys,
-the record count, and the manual repair, and it suppresses
-`store_dir_unreadable` for the missing directory the key change explains.
+task records while the current key holds none; each finding names both keys and
+the record count, points at `ahm store adopt --from <old-key>`, and suppresses
+`store_dir_unreadable` for the missing directory the key change explains. The
+repair warns about any second stale entry it leaves behind, because the finding
+no longer fires once the current key holds records.
 Link discovery uses the current record root for tasks
 plus ADR source files and, when ADR records exist, the generated ADR index
 under `docs/adr/`; it does not scan general project documentation or

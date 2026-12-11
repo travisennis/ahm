@@ -48,9 +48,10 @@ candidates.
 `--project` overrides *task record* resolution only. It selects no checkout, so
 only commands that operate on records or the store accept it: every `task`
 command, `status`, `doctor`, `prime`, `store path`, and `store unregister`.
-Commands that read or write project-owned files — `init`, `index`, every `adr`
-command, and `store migrate` — refuse `--project` with a usage error and keep
-requiring `--root` or a detected checkout. `store list` refuses it too: it
+Commands that read or write project-owned files or need a checkout — `init`,
+`index`, every `adr` command, `store migrate`, and `store adopt` — refuse
+`--project` with a usage error and keep requiring `--root` or a detected
+checkout. `store list` refuses it too: it
 reports the whole store rather than one project's records, so a selector has no
 meaning. `--project` and `--root` are mutually
 exclusive; combining them is a usage error.
@@ -137,8 +138,8 @@ behavior.
 | `--json` | Emits structured JSON for commands that use the shared emitter. For task list/show commands, this returns parsed task structs with lowercase snake_case keys (`id`, `title`, `status`, `priority`, etc.). With `task list --all-projects` or `task ready --all-projects`, each object carries a `project` field; with `--fields`, the object contains the selected fields in the requested order, with `project` always first. Takes precedence over `--plain` and `--text`. |
 | `--plain` | Emits stable line-oriented output for shared-emitter responses by printing compact JSON on one line. For `task search`, it prints the same lines as the default text mode without the `[body]` marker, so the line stays byte-identical to the `task list` line. With `task list --all-projects` or `task ready --all-projects`, it prints the same project-qualified task lines, or tab-separated selected fields when `--fields` is set. Ignored by other commands with custom text output. Takes precedence over `--text`. |
 | `--text` | Emits human-friendly text output. This is the default mode. The flag exists for explicit clarity in scripts but does not override `--json` or `--plain`. |
-| `--dry-run` | Previews supported write operations without writing files. Supported by `init`, `index`, `adr create`, ADR lifecycle commands, `task create`, `task import`, `task edit`, task status transitions, task dependency add/remove, `store path`, `store unregister`, and `store migrate`. |
-| `--force` | Overrides strict acceptance checks during `task complete`, a whole-body `task edit` that would drop a `## Comments` or `## Cancellation Reason` section, the refusal of `store migrate --to home` when the project's records have uncommitted changes, and the refusal of a `store migrate` whose destination record differs from the record arriving. It never creates, overwrites, or removes `AGENTS.md`. |
+| `--dry-run` | Previews supported write operations without writing files. Supported by `init`, `index`, `adr create`, ADR lifecycle commands, `task create`, `task import`, `task edit`, task status transitions, task dependency add/remove, `store path`, `store unregister`, `store adopt`, and `store migrate`. |
+| `--force` | Overrides strict acceptance checks during `task complete`, a whole-body `task edit` that would drop a `## Comments` or `## Cancellation Reason` section, the refusal of `store migrate --to home` when the project's records have uncommitted changes, and the refusal of a `store migrate` or `store adopt` whose destination record differs from the record arriving or shares an ID in another bucket. It never creates, overwrites, or removes `AGENTS.md`. |
 | `--help`, `-h` | Prints command help. |
 | `--version` | Prints the ahm binary version. |
 
@@ -193,7 +194,11 @@ resolved `records_mode` (`project` or `home`) and the effective
 `strict_acceptance` is also unknown when the configuration was not read by a
 records-only `--project` selection. `ahm store path` and `ahm store list` are
 the deliberate exceptions: they report absolute store paths, and text output
-abbreviates the user's home directory to `~`.
+abbreviates the user's home directory to `~`. `ahm store adopt` is the one
+path-rendering exception: its report and refusal messages use
+store-root-relative paths (`store:projects/<dir>/tasks/...`) because both ends
+are store project directories, while every other store command renders
+relative to one store project directory (`store:tasks/...`).
 
 When the workflow metadata is missing (not yet installed), `installed_version`,
 `records_mode`, and `strict_acceptance` show as `none` in text mode and `null`

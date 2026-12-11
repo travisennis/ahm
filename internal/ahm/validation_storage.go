@@ -284,11 +284,12 @@ func validateRecordsNotInProject(paths workflowPaths, report *validationReport) 
 // that shares one key records several paths on that one entry and never
 // matches another key, so it is not reported.
 //
-// The finding is report-only. It names both keys, the record count, and the
-// manual repair, and reports whether it explained an empty current records
-// directory so that validateStoreReadable does not call that empty directory
-// corruption. Every stale entry that claims the checkout and holds records is
-// reported, so a second stranded backlog cannot hide behind the first.
+// The finding is report-only. It names both keys and the record count, points
+// at 'store adopt --from <old-key>' as the repair, and reports whether it
+// explained an empty current records directory so that validateStoreReadable
+// does not call that empty directory corruption. Every stale entry that claims
+// the checkout and holds records is reported, so a second stranded backlog
+// cannot hide behind the first.
 func validateStoreKeyChanged(paths workflowPaths, report *validationReport) bool {
 	if !paths.inStore() {
 		return false
@@ -323,11 +324,8 @@ func validateStoreKeyChanged(paths workflowPaths, report *validationReport) bool
 			records = "1 task record"
 		}
 		report.addError("store_key_changed", paths.displayPath(paths.recordsRoot), fmt.Sprintf(
-			"the project key changed from %s to %s: the old key holds %s and the current key has no task records; run 'ahm store list', move the records from %s to %s, run 'ahm index', then run 'ahm store unregister --project %s'",
-			key, paths.store.Key, records,
-			paths.store.displayPath(stale.recordsDir()),
-			paths.store.displayPath(paths.store.recordsDir()),
-			key,
+			"the project key changed from %s to %s: the old key holds %s and the current key has no task records; run 'ahm store adopt --from %s'",
+			key, paths.store.Key, records, key,
 		))
 		reported = true
 	}

@@ -52,9 +52,6 @@ func TestStatusDoctorAndPrimeReportAChangedStoreKey(t *testing.T) {
 	if newKind != storeKindRemote {
 		t.Fatalf("new store kind = %q, want %q", newKind, storeKindRemote)
 	}
-	oldRecords := oldStore.displayPath(oldStore.recordsDir())
-	newRecords := "store:projects/" + storeDirName(newKey) + "/tasks"
-
 	for _, command := range []string{"status", "doctor"} {
 		stdout, stderr, code := runCLI(t, "--root", root, "--json", command)
 		if code != 1 {
@@ -66,11 +63,7 @@ func TestStatusDoctorAndPrimeReportAChangedStoreKey(t *testing.T) {
 			oldStore.Key,
 			newKey,
 			"1 task record",
-			oldRecords,
-			newRecords,
-			"ahm store list",
-			"ahm index",
-			"ahm store unregister --project "+oldStore.Key,
+			"run 'ahm store adopt --from "+oldStore.Key+"'",
 		)
 		assertNotContains(t, stdout, "store_dir_unreadable")
 	}
@@ -87,8 +80,7 @@ func TestStatusDoctorAndPrimeReportAChangedStoreKey(t *testing.T) {
 		oldStore.Key,
 		newKey,
 		"1 task record",
-		"ahm store list",
-		"ahm store unregister --project "+oldStore.Key,
+		"run 'ahm store adopt --from "+oldStore.Key+"'",
 	)
 	assertNotContains(t, stdout, "store_dir_unreadable")
 
@@ -131,7 +123,7 @@ func TestStatusReportsAChangedStoreKeyAfterRemoteRepoint(t *testing.T) {
 		oldStore.Key,
 		newKey,
 		"1 task record",
-		"ahm store unregister --project "+oldStore.Key,
+		"run 'ahm store adopt --from "+oldStore.Key+"'",
 	)
 	assertNotContains(t, stdout, "store_dir_unreadable")
 }
@@ -182,8 +174,8 @@ func TestStatusReportsEveryStaleStoreKeyWithRecords(t *testing.T) {
 		"the project key changed from "+intermediateKey+" to "+finalKey+":",
 		"1 task record",
 		"2 task records",
-		"ahm store unregister --project "+pathKey,
-		"ahm store unregister --project "+intermediateKey,
+		"run 'ahm store adopt --from "+pathKey+"'",
+		"run 'ahm store adopt --from "+intermediateKey+"'",
 	)
 	assertNotContains(t, stdout, "store_dir_unreadable")
 }

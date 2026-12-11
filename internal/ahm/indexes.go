@@ -108,6 +108,13 @@ func (a *app) indexWrites() (map[string]string, error) {
 // same command reuses them instead of re-reading. Pass a nil cache when there
 // is nothing to hand off.
 func indexWritesForPaths(root string, tasks []Task, paths workflowPaths, cache *recordCache) (map[string]string, error) {
+	return indexWritesForPathsWithOptions(root, tasks, paths, cache, true)
+}
+
+// indexWritesForPathsWithOptions is indexWritesForPaths with the project-owned
+// ADR index made optional. Adoption regenerates only the destination store's
+// task indexes: it moves no ADR record and must not dirty the project worktree.
+func indexWritesForPathsWithOptions(root string, tasks []Task, paths workflowPaths, cache *recordCache, includeADR bool) (map[string]string, error) {
 	indexWritesForPathsHook()
 	writes := map[string]string{
 		filepath.Join(paths.tasksBucketDir(""), "index.md"):          renderRootIndex(tasks),
@@ -117,7 +124,7 @@ func indexWritesForPaths(root string, tasks []Task, paths workflowPaths, cache *
 	}
 	// A records-only layout has no checkout, so it renders and validates only the
 	// task indexes that live with the records; the ADR index is project-owned.
-	if paths.isRecordsOnly() {
+	if paths.isRecordsOnly() || !includeADR {
 		return writes, nil
 	}
 	// The ADR index is generated only once at least one ADR record exists. A

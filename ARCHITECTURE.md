@@ -19,10 +19,12 @@ rather than half-adopted.
   operations. Workflow commands read and write task records and generated
   indexes under the resolved records root, and ADRs under `docs/adr/`, without
   moving `HEAD`, staging files, writing the project index, or modifying
-  project-owned files. `store migrate` is the one command that moves task
-  records between the project and the store — as files, never as a Git
-  operation: it reads Git only to derive identity and to check for uncommitted
-  record changes.
+  project-owned files. `store migrate` is the command that moves task records
+  between the project and the store — as files, never as a Git operation: it
+  reads Git only to derive identity and to check for uncommitted record
+  changes. `store adopt` moves records between two home-store project
+  directories after a derived key changes; it is store-only and also uses no
+  network or ref operation.
 
 ## Compatibility Surfaces
 
@@ -34,10 +36,12 @@ rather than half-adopted.
   behavior and the retired-file ownership boundary.
 - Atomic write guarantees and stale temp-file cleanup.
 - Home-store resolution: the `tasks_location` mode, the derived project key and
-  registry mapping, the `store path`, `store list`, `store unregister`, and
-  `store migrate` command surface with its exit codes and refusals, and the
-  `store:<path-relative-to-store-project-directory>` display convention (for
-  example, `store:tasks/active/001.md`).
+  registry mapping, the `store path`, `store list`, `store unregister`,
+  `store adopt`, and `store migrate` command surface with its exit codes and
+  refusals, the `store:<path-relative-to-store-project-directory>` display
+  convention (for example, `store:tasks/active/001.md`), and adoption's
+  store-root-relative report and refusal paths
+  (`store:projects/<dir>/tasks/...`).
 - The read-only cross-store task view (`task list --all-projects`, `task ready
   --all-projects`): project-qualified IDs, `--fields`, deterministic ordering,
   and warning behavior for missing or unreadable stores.
@@ -54,7 +58,8 @@ location map; this section describes what each group does.
 | CLI wiring | `internal/ahm/cli.go` | Cobra root command, global flags, command registration. |
 | Root detection | `internal/ahm/root.go` | Repository root discovery from `.git` or `.ahm/config.json`, and refusal of the retired `.agents/ahm.json` layout. |
 | Infrastructure | `internal/ahm/lock.go`, `write.go`, `fsync_unix.go`, `fsync_windows.go`, `git.go`, `identity.go`, `store.go`, `path.go`, `output.go`, `workflow_paths.go`, `recordcache.go`, `metadatacache.go`, `markdown_sections.go` | Atomic writes, write containment, and their directory sync, repo-local locks, Git environment isolation, remote and worktree reads, project identity derivation and home-store resolution, path helpers, shared output emitters, resolution of the project and records roots, per-command record and configuration read reuse, and Markdown heading-section lookup. |
-| Store migration | `internal/ahm/store_migrate.go` | `store migrate`, the one command that moves task records between the project and the store: the resumable read-write-remove move, the precondition reads that precede it, the destination-key, divergent-record, and uncommitted-change refusals, and the configuration, `.gitignore`, index, task ID mark, and registry writes the move owes. |
+| Store migration | `internal/ahm/store_migrate.go` | `store migrate`, the one command that moves task records between the project and the store: the resumable read-write-remove move, the precondition reads that precede it, the destination-key, divergent-record, and uncommitted-change refusals, and the configuration, `.gitignore`, index, task ID mark, and registry writes the move owes. Its shared helpers also serve adoption. |
+| Store adoption | `internal/ahm/store_adopt.go` | `store adopt --from <key>`: the project-scoped repair for a changed derived key. It validates home mode, the exact source key, the source path claim, and the destination collision; holds both record locks in sorted order; moves records copy-before-remove; merges the destination registry entry and task ID marks; writes destination task indexes and the store `.gitignore`; removes source indexes; and deletes the source entry last. The source directory and `project.json` remain. |
 | Store registry | `internal/ahm/store_unregister.go` | `store unregister`: the whole-entry and single-path registry removals, the read-modify-write under the store-state lock, and the report the change prints. It edits the registry mapping only, never a record or a store directory. |
 | Store listing | `internal/ahm/store_list.go` | `store list`: the read-only registry inventory — each project's store directory, recorded paths with existence marks, and record counts read from its buckets — and the text, JSON, and plain report it prints. It takes no lock, writes nothing, and needs no project root. |
 | Install | `internal/ahm/install.go` | `init` create-or-reconcile, metadata (including the `tasks_location` mode, which a new project writes as `home`), the managed `.gitignore` of every layout the mode owns, the store observation a new project records, and generated index writes. |
@@ -76,21 +81,25 @@ location map; this section describes what each group does.
   `writeFileAtomic` guarantees atomicity only; containment lives in
   `writeOwned`. Two writers stay outside it by design: the lock protocol writes
   its owner token inside the lock it just created, and `store path`,
-  `store unregister`, `store migrate`, and a home-mode `ahm init` write the
-  store's registry directly — all but `store unregister` also record their own
-  observation of `project.json` — because the registry always sits at the store
-  root, outside every owned root, and a resolved `storePaths` is what names it.
+  `store unregister`, `store migrate`, `store adopt`, and a home-mode `ahm init`
+  write the store's registry directly — all but `store unregister` also record
+  their own observation of `project.json` — because the registry always sits at
+  the store root, outside every owned root, and a resolved `storePaths` is what
+  names it.
   The state file is inside an owned root only when the records live in the
   store. The task ID marks in that same state file are written by
-  `task create`, `task import`, `ahm init`, and `store migrate`, which do hold
-  the resolved paths, so they go through `writeOwned`. The lock
+  `task create`, `task import`, `ahm init`, `store migrate`, and `store adopt`,
+  which do hold the resolved paths, so they go through `writeOwned`. The lock
   protocol also owns the lock directories it creates: the record lock's
   directory beside the records root, and the store-state lock's directory at
   the store root, beside the registry that lock serializes.
-- Records move between the two layouts only through `store migrate`, and only in
-  the direction `--to` names: the layout the configuration currently names is
-  never the evidence for a direction. Each record is read, written atomically
-  into the destination through `writeOwned`, and removed from the source only
+- Records move between the project and home layouts only through `store
+  migrate`, and only in the direction `--to` names: the layout the configuration
+  currently names is never the evidence for a direction. Home-to-home
+  relocation after a key change happens only through `store adopt`, which names
+  the exact source key and requires the source entry to claim this checkout.
+  Each record is read, written atomically into the destination through
+  `writeOwned`, and removed from the source only
   afterwards, because the store and the project may not share a filesystem, so
   the move is resumable and idempotent by construction. Every read whose failure
   would leave the move owing a file it cannot write — the committed
@@ -117,7 +126,14 @@ location map; this section describes what each group does.
   `git status --porcelain` on the records root. The store-directory refusal is
   a misregistration to repair rather than to force past; the other two apply to
   both directions and to a move out of the project respectively, and `--force`
-  overrides them.
+  overrides them. Adoption follows the same copy-before-remove and conflict
+  rules. It acquires both store directories' record locks in sorted path order,
+  writes the destination entry before destination index regeneration, deletes
+  the source entry only after the destination indexes and source cleanup are
+  written, and retains the source directory and `project.json`. Its only
+  store-root write is the registry, and it never touches the project worktree;
+  a missing source entry is accepted only when the destination's
+  `migrated_from` names it and the fallback source directory is empty.
 - A repository has two roots: a project root that owns `.ahm/config.json` and
   `docs/adr/`, and a records root that owns task records and their generated
   indexes. `docs/adr/` is created by the first ADR write; `init` and `prime`
@@ -139,7 +155,11 @@ location map; this section describes what each group does.
 - Record paths in findings, error messages, index listings, directory labels,
   and lock errors render through `displayPath`
   (`store:<path-relative-to-store-project-directory>` in home mode, such as
-  `store:tasks/active/001.md`, and repository-relative in project mode). The
+  `store:tasks/active/001.md`, and repository-relative in project mode).
+  `store adopt` is the exception: its report and refusal messages render
+  through `storePaths.displayPath` instead, relative to the store root
+  (`store:projects/<dir>/tasks/...`), because both sides are store project
+  directories. The
   JSON record path and the dry-run previews render through `recordPath`: the
   same store-relative display in home mode, and the record's own absolute path
   with forward slashes in project mode on every platform, so one payload never
@@ -174,8 +194,11 @@ location map; this section describes what each group does.
   `<store>/.lock/store-state`, at the store root, because the registry is
   machine-wide and a per-project lock cannot serialize it. The record lock is
   always acquired first, and no command takes the record lock while holding the
-  store-state lock, so the two never deadlock. Read-only commands and
-  `--dry-run` take no lock, so a preview still creates no store.
+  store-state lock, so the two never deadlock. Adoption is the one command that
+  holds two record locks: it acquires the source and destination locks in
+  sorted path order and releases them in reverse, so concurrent adoptions
+  cannot deadlock. Read-only commands and `--dry-run` take no lock, so a preview
+  still creates no store.
 - Generated indexes are deterministic; sort output consistently and keep index
   generation centralized.
 - Post-mutation index generation and workflow validation may reuse a complete

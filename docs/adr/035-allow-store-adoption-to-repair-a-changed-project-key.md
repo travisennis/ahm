@@ -211,7 +211,7 @@ identity reads every home-mode command already performs.
   family scope), ADR 024 (store-state lock), and ADR 001 (atomic writes and
   concurrency). ADR 029 carries a note recording this partial amendment.
 - The adoption design and delivery sequence are in
-  `docs/exec-plans/active/301b-store-adoption-for-a-changed-project-key.md`.
+  `docs/exec-plans/completed/301b-store-adoption-for-a-changed-project-key.md`.
 - The command contract belongs in `docs/references/cli/commands.md`; the
   registry provenance rule belongs in `docs/references/workflow-spec.md` and
   the glossary; the recovery procedure belongs in

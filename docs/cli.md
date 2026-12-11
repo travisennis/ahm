@@ -53,7 +53,10 @@ with its store directory, recorded paths, and record count, works from any
 directory without writing, and refuses `--project`. `ahm store path` is the
 recording counterpart: it observes a managed project and refuses a root that
 holds neither `.git` nor `.ahm/config.json`, so it cannot register a phantom
-entry for a directory that is not a project. See the
+entry for a directory that is not a project. `ahm store adopt --from <key>`
+repairs a project whose derived key changed by moving the named stale entry's
+records into the current key; it requires home mode and a checkout, and it
+merges the surviving registry entry and task ID marks. See the
 [commands reference](references/cli/commands.md) for their output and
 guarantees.
 

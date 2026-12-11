@@ -109,6 +109,42 @@ when moving records out of the project, so it does not guard this direction;
 review the project additions and the configuration change before committing
 them.
 
+## A Changed Project Key
+
+The project key is derived on every command. Adding a remote, removing the one
+remote that named the key, or repointing `origin` changes the key and therefore
+the store directory. The old directory keeps the backlog while the current key
+reads an empty directory; `ahm status` and `ahm doctor` report the error-tier
+`store_key_changed` finding and name the old key.
+
+List the registered entries, preview the move from the exact old key, then run
+it:
+
+```bash
+ahm store list
+ahm --dry-run store adopt --from <old-key>
+ahm store adopt --from <old-key>
+ahm doctor
+```
+
+Adoption copies each record atomically into the current key's directory and
+removes the source only afterwards, so an interrupted run is finished by
+repeating the same command. It merges the old entry's remote and path
+observations and task ID marks into the current entry, records the old key as
+`migrated_from`, regenerates the destination task indexes, writes the store's
+`.gitignore`, and deletes the old registry entry only after its records and
+indexes are gone. The old store directory and its `project.json` remain, which
+keeps its task ID marks if that identity ever returns. The project worktree is
+not changed; this is a store-side repair.
+
+The command requires `tasks_location: home`; a project-mode repository must run
+`ahm store migrate --to home` first. The source entry must claim the current
+checkout, and `--from` must name the exact key. A destination record with the
+same relative path and different bytes, or the same ID in another bucket, is
+refused unless `--force` is passed. If another stale entry still claims the
+checkout and holds records, adoption warns with its key after the successful
+run; repeat the command for that key.
+
 ## Migrating To v2
 
 v2 reduces `ahm` to a records CLI for tasks and ADRs (ADR 022). Six commands

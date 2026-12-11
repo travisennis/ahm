@@ -43,8 +43,9 @@ type storeListEntry struct {
 	Remotes   []string        `json:"remotes,omitempty"`
 	Paths     []storeListPath `json:"paths"`
 	Created   string          `json:"created,omitempty"`
-	// MigratedFrom names the layout the records came from, when a store
-	// migration recorded one.
+	// MigratedFrom names the latest relocation provenance: the layout the
+	// records came from after `store migrate`, or the source key after
+	// `store adopt`.
 	MigratedFrom string `json:"migrated_from,omitempty"`
 	// Records is the number of task records in the project's store directory.
 	Records int `json:"records"`

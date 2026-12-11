@@ -23,16 +23,16 @@ The decision of record is `docs/adr/035-allow-store-adoption-to-repair-a-changed
 - [x] (2026-12-10) Write this ExecPlan and accept task 301b.
 - [x] (2026-12-11) Address the first review round: lock ordering, path rendering, state merging, dry-run reporting, zero-record safety, project-file writes, remaining-stale warnings, and documentation gaps.
 - [x] (2026-12-11) Address the second review round: split the destination entry write from the source deletion, extend store-root-relative rendering to refusals, name the dry-run index mechanism and the store `.gitignore` source, and pin the finding text.
-- [ ] Add the `store adopt --from <key>` command surface, help text, report, and CLI inventories.
-- [ ] Add path resolution, source validation, home-mode and managed-root validation, and destination collision checks.
-- [ ] Acquire both record locks, run the authoritative plan and conflict checks under them, and move the records.
-- [ ] Merge the destination state and registry entry, regenerate destination task indexes, write the destination store `.gitignore`, clean up the source indexes, and delete the source entry last.
-- [ ] Make a second run after every interruption point finish the adoption, including the point after the source entry is unregistered.
-- [ ] Change the `store_key_changed` finding to name `ahm store adopt --from <old-key>` and warn about remaining stale entries.
-- [ ] Add focused tests for path-to-remote, remote repoint, remote removal, multiple candidate sources, zero-record sources, conflicts, `--force`, an existing destination, merged marks, dry run, output modes, and a resumed run.
-- [ ] Update `docs/references/cli/commands.md`, `docs/references/cli/global-contract.md`, `docs/references/cli/task-file-format.md`, `docs/references/workflow-spec.md`, `docs/references/glossary.md`, `docs/cli.md`, `docs/guides/workflow-upgrades.md`, and `ARCHITECTURE.md`.
-- [ ] Update the stale code comments in `internal/ahm/store.go`, `internal/ahm/store_migrate.go`, and `internal/ahm/store_list.go`.
-- [ ] Run focused tests, `just fmt`, `just cli-parity`, `just docs-md-lint`, a subagent review, preflight, and `just ci`.
+- [x] (2026-12-11) Add the `store adopt --from <key>` command surface, help text, report, and CLI inventories.
+- [x] (2026-12-11) Add path resolution, source validation, home-mode and managed-root validation, and destination collision checks.
+- [x] (2026-12-11) Acquire both record locks, run the authoritative plan and conflict checks under them, and move the records.
+- [x] (2026-12-11) Merge the destination state and registry entry, regenerate destination task indexes, write the destination store `.gitignore`, clean up the source indexes, and delete the source entry last.
+- [x] (2026-12-11) Make a second run after every interruption point finish the adoption, including the point after the source entry is unregistered.
+- [x] (2026-12-11) Change the `store_key_changed` finding to name `ahm store adopt --from <old-key>` and warn about remaining stale entries.
+- [x] (2026-12-11) Add focused tests for path-to-remote, remote repoint, remote removal, multiple candidate sources, zero-record sources, conflicts, `--force`, an existing destination, merged marks, dry run, output modes, and a resumed run.
+- [x] (2026-12-11) Update `docs/references/cli/commands.md`, `docs/references/cli/global-contract.md`, `docs/references/cli/task-file-format.md`, `docs/references/workflow-spec.md`, `docs/references/glossary.md`, `docs/cli.md`, `docs/guides/workflow-upgrades.md`, and `ARCHITECTURE.md`.
+- [x] (2026-12-11) Update the stale code comments in `internal/ahm/store.go`, `internal/ahm/store_migrate.go`, and `internal/ahm/store_list.go`.
+- [x] (2026-12-11) Run focused tests, `just fmt`, `just cli-parity`, `just docs-md-lint`, a subagent review, preflight, and `just ci` (with the Go 1.27.5 toolchain because the local 1.27.4 stdlib carries GO-2026-7038).
 
 ## Surprises & Discoveries
 
@@ -83,6 +83,18 @@ The decision of record is `docs/adr/035-allow-store-adoption-to-repair-a-changed
 - Observation: the current detection message and several tests pin the manual repair (`ahm store list`, move the records, `ahm index`, `ahm store unregister`).
   Evidence: `internal/ahm/validation_storage.go`, `validateStoreKeyChanged`, and `internal/ahm/validation_store_key_test.go`.
   Consequence: the message, its tests, and the finding catalog must change in the same implementation change.
+
+- Observation: the shared migration helpers took `*storeMigrateReport`, so adoption's own report type could not reuse them without either duplicating the helpers or copying its payload into the migration report.
+  Evidence: `internal/ahm/store_migrate.go`, `writeMigratedFile` and `removeSourceIndexes` before implementation.
+  Consequence: a narrow `migratedFileReport` interface (`addWritten`, `addRemoved`) now serves both report types, and the helpers take that interface. The renderer remains a separate parameter.
+
+- Observation: the pinned `unregisterAdoptedSource` signature returns only `error`, but the caller must distinguish "deleted the source entry" from "the entry was already gone and verification passed."
+  Evidence: `internal/ahm/store_adopt.go`, `unregisterAdoptedSource` and `errAdoptionSourceAlreadyUnregistered`.
+  Consequence: the helper returns a sentinel error for the verified already-gone case; `applyStoreAdoption` treats it as success and leaves `unregistered` empty.
+
+- Observation: a dry run with a zero-record source must not cache an empty source task slice, because the destination's existing records are what the previewed indexes should describe.
+  Evidence: `internal/ahm/store_adopt.go`, `planStoreAdoption`; the cache is populated only when the source scan found records.
+  Consequence: a zero-record dry run switches to the destination and invalidates the task cache, while a source with records preloads the cache with exactly the arriving set.
 
 ## Decision Log
 
@@ -162,7 +174,7 @@ A project's store key is derived by `projectKeyFor` in `internal/ahm/identity.go
 
 The registry is `registry.json`. It maps each key to a `projectEntry` with `key`, `kind` (`remote` or `path`), `dir`, observed `remotes`, observed `paths`, `created`, and optional `migrated_from`. It is derived data and never the authority for record contents. Each project directory holds `tasks/{active,completed,cancelled}/`, generated indexes, a managed `.gitignore`, and `project.json`. `project.json` holds the store format version and the non-decrementing task ID marks: `next_id` for top-level numbers and `child_suffix_marks`, one highest allocated letter per parent. `readProjectState` and `writeProjectState` in `internal/ahm/store.go` read and merge those marks.
 
-Task 301a's detection lives in `validateStoreKeyChanged` in `internal/ahm/validation_storage.go`. It reports one `store_key_changed` error for each registry entry that is not the current key, claims the checkout's symlink-resolved path, holds at least one task record, and whose current key holds none. It suppresses `store_dir_unreadable` for an empty current directory the key change explains. The current message names both keys, the old record count, the old and current directories, and the manual repair.
+Task 301a's detection lives in `validateStoreKeyChanged` in `internal/ahm/validation_storage.go`. It reports one `store_key_changed` error for each registry entry that is not the current key, claims the checkout's symlink-resolved path, holds at least one task record, and whose current key holds none. It suppresses `store_dir_unreadable` for an empty current directory the key change explains. The implemented message names both keys and the old record count and points at `ahm store adopt --from <old-key>`; the old and current directory names are no longer needed because the command resolves them itself.
 
 `store migrate` in `internal/ahm/store_migrate.go` is the existing record mover. The reusable pieces are `taskFilePathsFor` (the task scan), `refuseRecordConflicts` (same-name different bytes and same-ID another bucket), `moveTaskRecords` (read, `copyRecord` into the destination, remove the source), `migratedRecordPath` (bucket and filename carry over unchanged), `removeSourceIndexes`, `pruneEmptyRecordsDirs`, `regenerateMigratedIndexes`, and `initializeTaskIDMarks`. `storeMigrateRecordHook` runs after each record is copied and removed, which lets a test interrupt a move deterministically. `writeMigratedFile`, `removeSourceIndexes`, `regenerateMigratedIndexes`, and `refuseRecordConflicts` render paths through `workflowPaths.displayPath`; adoption passes a store-root-relative renderer to those helpers without changing `store migrate`'s output. The destination store `.gitignore` comes from `destinationPaths.managedGitignores()`, filtered to the entry whose path is inside `destination.store.ProjectDir` and written through `writeMigratedFile`.
 
@@ -216,7 +228,7 @@ If the source entry has already disappeared at this point, do not turn a complet
 
 Regenerate the destination task indexes with the shared index helper, extended with a boolean that omits the project-owned `docs/adr/index.md`. Write only the managed `.gitignore` whose path is inside `destination.store.ProjectDir`; do not write the project's `.ahm/.gitignore`. Remove the source's generated task indexes with `removeSourceIndexes` and prune its empty records directories with `pruneEmptyRecordsDirs`. The source `project.json` and project directory stay in place.
 
-The source entry is deleted last by a second helper, `unregisterAdoptedSource(destinationPaths workflowPaths, sourceKey string, sourceEntry projectEntry) error`. `unregisterAdoptedSource` owns the post-cleanup already-gone case. It takes the store-state lock, reloads the registry, and verifies that `reg.Projects[sourceKey].Dir == sourceEntry.Dir`, that the entry still claims `destination.resolvedPath`, and that `storeProjectRecordCount` is zero before deleting it and writing the registry. Set the report's `unregistered` field only when this helper actually deletes the entry. If it finds the entry already gone, verify the destination entry's `migrated_from` and the empty fallback source directory, and leave `unregistered` empty; the move is complete.
+The source entry is deleted last by a second helper, `unregisterAdoptedSource(destinationPaths workflowPaths, sourceKey string, sourceEntry projectEntry) error`. `unregisterAdoptedSource` owns the post-cleanup already-gone case. It takes the store-state lock, reloads the registry, and verifies that `reg.Projects[sourceKey].Dir == sourceEntry.Dir`, that the entry still claims `destination.resolvedPath`, and that `storeProjectRecordCount` is zero before deleting it and writing the registry. Set the report's `unregistered` field for a real run only when this helper actually deletes the entry; a dry run sets it when the plan would delete it. If it finds the entry already gone, verify the destination entry's `migrated_from` and the empty fallback source directory, and leave `unregistered` empty; the move is complete.
 
 After a successful real run, scan the registry for other keys that claim `destination.resolvedPath` and whose records directory holds records. Add one warning naming those keys and telling the user to run `ahm store list` and repeat `ahm store adopt --from <key>`. Do not fail the command for remaining entries.
 
@@ -325,8 +337,8 @@ The expected text preview for a path-keyed backlog moving to a remote key is:
 
     would adopt 1 record(s) from 5952498870cf... to github.com/travisennis/cake-safety-judge
       store:projects/project-680fca0e/tasks/active/001.md -> store:projects/cake-safety-judge-cace3d84/tasks/active/001.md
-    would write store:projects/cake-safety-judge-cace3d84/.gitignore
     would write store:projects/cake-safety-judge-cace3d84/tasks/index.md
+    would write store:projects/cake-safety-judge-cace3d84/.gitignore
     would remove store:projects/project-680fca0e/tasks/index.md
     would unregister 5952498870cf...
 
@@ -394,9 +406,17 @@ No new dependency, no new external command, and no new network or Git behavior i
 
 ## Outcomes & Retrospective
 
-At completion, record what the implementation delivered against the purpose: the commands a person can now run, the finding that clears, the warning for remaining stale entries, the tests that prove resumability and conflict handling, and any deviations from this plan. Record the final `just ci` result, the review and preflight outcome, and any remaining risk such as a forced duplicate ID or the retained source directory.
+`ahm store adopt --from <key>` is implemented in `internal/ahm/store_adopt.go` and registered in the `store` family. It moves a named stale home-store key's records into the current key's directory, preserves the current registry entry, folds the source observations, merges task ID marks by maximum, writes destination task indexes and the store `.gitignore`, removes source task indexes, and deletes the source registry entry last. The source directory and its `project.json` remain. The command is home-mode and checkout-scoped, requires an exact source key that claims the checkout path, refuses `--project` and unmanaged roots, and reports every conflict as an error unless `--force` is given.
+
+The `store_key_changed` finding now names `ahm store adopt --from <old-key>` and drops the old directory spellings. A successful adoption makes the finding clear; the command warns about other stale entries that still claim the checkout and hold records, which the unchanged detection trigger cannot report once the current key has records.
+
+The focused integration tests cover path-to-remote, remote repoint, remote removal, an existing destination, merged state marks, both conflict classes, `--force`, dry-run no-write behavior, source path claim, unknown/current source keys, project-mode and unmanaged-root refusals, destination collision, the store-only write boundary, both resume points, the registry ordering assertion, the no-evidence and evidence zero-record cases, output modes, and the remaining-stale warning. The full suite passes with `go test -race ./...` (88.7% package coverage) and `just ci` passes under `GOTOOLCHAIN=go1.27.5`; the local default Go 1.27.4 fails only the environmental `govulncheck` finding GO-2026-7038, fixed in 1.27.5.
+
+The subagent review returned READY after two rounds (one implementation review and one follow-up verification). Preflight reviewed the L-sized change against `AGENTS.md`, the task workflow, this ExecPlan, ADR 035, the CLI/workflow docs, and the changed code. Remaining risks are the documented `--force` outcome (a duplicate ID can remain for validation to report) and the retained source directory (including the documented custom-directory-name limitation after the source entry is gone).
 
 ## Revision Notes
+
+- 2026-12-11: Implementation completed and verified. Added the command, helpers, tests, documentation, detection change, and the completed outcomes above; the plan moves to `docs/exec-plans/completed/`.
 
 - 2026-12-11: Revised after the first review. The plan now resolves paths, takes both record locks, and only then re-reads the registry, states, records, and conflicts, so no write can land between preflight and the first copy. Paths in adoption's report and refusals render store-root-relative because both sides are store project directories. State marks merge through `mutateProjectStateLocked`. Zero-record sources require move evidence, adoption writes only store-side files, and a successful repair warns about remaining stale entries.
 

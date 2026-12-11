@@ -258,13 +258,15 @@ func (a *app) storePathsFor() (storePaths, error) {
 // directory that holds it, and the observations that make a later adoption of
 // a changed key or path possible at all.
 type projectEntry struct {
-	Key          string   `json:"key"`
-	Kind         string   `json:"kind"`
-	Dir          string   `json:"dir"`
-	Remotes      []string `json:"remotes,omitempty"`
-	Paths        []string `json:"paths,omitempty"`
-	Created      string   `json:"created"`
-	MigratedFrom string   `json:"migrated_from,omitempty"`
+	Key     string   `json:"key"`
+	Kind    string   `json:"kind"`
+	Dir     string   `json:"dir"`
+	Remotes []string `json:"remotes,omitempty"`
+	Paths   []string `json:"paths,omitempty"`
+	Created string   `json:"created"`
+	// MigratedFrom records the latest relocation provenance: the layout name
+	// after `store migrate`, or the source key after `store adopt`.
+	MigratedFrom string `json:"migrated_from,omitempty"`
 }
 
 // registry is <store>/registry.json: the authority for the mapping from a
@@ -547,16 +549,19 @@ it opts in with 'store migrate --to home', while a repository with no
 configuration is a new project that 'ahm init' starts in the store.
 
 This group manages the store's location, its registry mapping, and the records
-layout. It does not manage record contents: no command here exports, imports,
-snapshots, or deletes records, and the only change this group makes to records
-is moving them between the two layouts. Moving a backlog between machines, or
-taking a backup, is a separate product question and is not part of this group.
+layout. It does not manage record contents: no command here edits, exports,
+imports, or snapshots record contents, and a relocation deletes only the
+source side. Records move between the project and home layouts with 'store
+migrate', and during adoption between two home-store project directories whose
+derived key changed. Moving a backlog between machines, or taking a backup, is
+a separate product question and is not part of this group.
 
 Examples:
   ahm store list
   ahm store path
   ahm store unregister
-  ahm store migrate --to home`,
+  ahm store migrate --to home
+  ahm store adopt --from <old-key>`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				return usageError(fmt.Sprintf("unknown subcommand %q for %q", args[0], cmd.CommandPath()))
@@ -566,6 +571,7 @@ Examples:
 	}
 	store.AddCommand(a.storeListCommand())
 	store.AddCommand(a.storeMigrateCommand())
+	store.AddCommand(a.storeAdoptCommand())
 	store.AddCommand(a.storeUnregisterCommand())
 	store.AddCommand(&cobra.Command{
 		Use:   "path",

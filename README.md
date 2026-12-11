@@ -60,7 +60,10 @@ Set the absolute `AHM_HOME` environment variable to override the default
 `~/.ahm` home-store root. Existing repositories keep project-local task
 records until they opt in with `ahm store migrate --to home`; new projects
 initialize in home mode by default. `ahm store path` reports the resolved
-location.
+location. If adding, removing, or repointing a remote changes the derived key,
+`ahm store path` shows the new empty directory while the old one keeps the
+backlog; `ahm store list` shows both keys, and
+`ahm store adopt --from <old-key>` moves the old backlog into the current key.
 
 `task list --all-projects` and `task ready --all-projects` read every project
 in the store registry in one read-only invocation. IDs are project-qualified;

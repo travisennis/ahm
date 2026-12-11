@@ -18,7 +18,9 @@ import (
 
 // `ahm store migrate --to home|project` moves this project's task records
 // between the two layouts the home store introduces. It is the only command
-// that moves records, and the only one that deletes them on purpose.
+// that moves records between those layouts, and the only one that deletes them
+// on purpose; `store adopt` moves records between two home-store project
+// directories.
 //
 // The direction comes from --to alone and is never inferred from on-disk state,
 // so a half-finished move can always be finished by repeating the command that
@@ -61,6 +63,31 @@ type storeMigrateReport struct {
 type storeMoveReport struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+}
+
+// migratedFileReport receives the non-record files a move writes and removes.
+// Both storeMigrateReport and storeAdoptReport share this narrow surface so the
+// migration helpers work for either command without coupling their payloads.
+type migratedFileReport interface {
+	addWritten(path string)
+	addRemoved(path string)
+}
+
+func (r *storeMigrateReport) addWritten(path string) { r.Written = append(r.Written, path) }
+func (r *storeMigrateReport) addRemoved(path string) { r.Removed = append(r.Removed, path) }
+
+// migratedPathRenderer renders a path for a move's report or refusal. The
+// migration renders paths relative to each layout, while adoption renders both
+// sides relative to the store root because both ends are store project
+// directories.
+type migratedPathRenderer func(paths workflowPaths, path string) string
+
+func workflowPathRenderer(paths workflowPaths, path string) string {
+	return paths.displayPath(path)
+}
+
+func storeRootPathRenderer(paths workflowPaths, path string) string {
+	return paths.store.displayPath(path)
 }
 
 // empty reports whether the run had no work at all, which is what a repeated
@@ -308,7 +335,7 @@ func (a *app) migrateTaskRecords(from workflowPaths, to workflowPaths, force boo
 	_, metaErr := a.readMetadataFor(a.opts.root)
 	configured := !errors.Is(metaErr, fs.ErrNotExist)
 	if len(files) == 0 && configured && a.workflowPaths().inStore() == to.inStore() {
-		return a.finishSourceCleanup(from, &report)
+		return a.finishSourceCleanup(from, &report, workflowPathRenderer)
 	}
 
 	// Every read the move depends on happens before the records move.
@@ -327,7 +354,7 @@ func (a *app) migrateTaskRecords(from workflowPaths, to workflowPaths, force boo
 	// A destination that already holds different bytes for a record is not the
 	// resume case, and it must not be overwritten in silence.
 	if !force {
-		if err := refuseRecordConflicts(from, to, files); err != nil {
+		if err := refuseRecordConflicts(from, to, files, workflowPathRenderer); err != nil {
 			return err
 		}
 	}
@@ -376,19 +403,19 @@ func (a *app) migrateTaskRecords(from workflowPaths, to workflowPaths, force boo
 	}
 	// The records are gone from the source, so the derived files that described
 	// them go too, along with the record directories they emptied.
-	if err := a.removeSourceIndexes(from, &report); err != nil {
+	if err := a.removeSourceIndexes(from, &report, workflowPathRenderer); err != nil {
 		return err
 	}
 	if !a.opts.dryRun {
 		pruneEmptyRecordsDirs(from)
 	}
-	if err := a.regenerateMigratedIndexes(to, &report); err != nil {
+	if err := a.regenerateMigratedIndexes(to, true, &report, workflowPathRenderer); err != nil {
 		return err
 	}
 	// The managed .gitignore of the destination is written before the committed
 	// configuration, and only after the source's generated indexes are gone,
 	// because it is the write that stops ignoring them.
-	if err := a.writeMigratedGitignores(to, &report); err != nil {
+	if err := a.writeMigratedGitignores(to, &report, workflowPathRenderer); err != nil {
 		return err
 	}
 	// The committed configuration is the move's commit point, so it is written
@@ -398,7 +425,7 @@ func (a *app) migrateTaskRecords(from workflowPaths, to workflowPaths, force boo
 			return err
 		}
 	}
-	if err := a.writeMigratedConfig(to, plan.config, &report); err != nil {
+	if err := a.writeMigratedConfig(to, plan.config, &report, workflowPathRenderer); err != nil {
 		return err
 	}
 	return a.emit(report)
@@ -462,8 +489,8 @@ func (a *app) planMigration(from workflowPaths, to workflowPaths) (migrationPlan
 // move itself has nothing to move, but nothing else removes the source's
 // generated indexes, and the run that left them behind reports no work on every
 // re-run.
-func (a *app) finishSourceCleanup(from workflowPaths, report *storeMigrateReport) error {
-	if err := a.removeSourceIndexes(from, report); err != nil {
+func (a *app) finishSourceCleanup(from workflowPaths, report *storeMigrateReport, render migratedPathRenderer) error {
+	if err := a.removeSourceIndexes(from, report, render); err != nil {
 		return err
 	}
 	if !a.opts.dryRun {
@@ -479,7 +506,7 @@ func (a *app) finishSourceCleanup(from workflowPaths, report *storeMigrateReport
 // store copy has no history to recover from, the project copy may be the only
 // committed one, and two records with one ID is a state no command can resolve,
 // so both paths are named and --force is the documented override.
-func refuseRecordConflicts(from workflowPaths, to workflowPaths, files []taskFileInfo) error {
+func refuseRecordConflicts(from workflowPaths, to workflowPaths, files []taskFileInfo, render migratedPathRenderer) error {
 	for _, file := range files {
 		dst, err := migratedRecordPath(from, to, file.Path)
 		if err != nil {
@@ -497,7 +524,7 @@ func refuseRecordConflicts(from workflowPaths, to workflowPaths, files []taskFil
 		case err == nil && !bytes.Equal(existing, source):
 			return fmt.Errorf(
 				"refusing to move %s: %s already holds a different record; pass --force to overwrite it",
-				from.displayPath(file.Path), to.displayPath(dst),
+				render(from, file.Path), render(to, dst),
 			)
 		case err != nil && !errors.Is(err, fs.ErrNotExist):
 			return err
@@ -514,7 +541,7 @@ func refuseRecordConflicts(from workflowPaths, to workflowPaths, files []taskFil
 			case statErr == nil:
 				return fmt.Errorf(
 					"refusing to move %s: %s already holds a record with ID %s; pass --force to move it anyway",
-					from.displayPath(file.Path), to.displayPath(other), id,
+					render(from, file.Path), render(to, other), id,
 				)
 			case !errors.Is(statErr, fs.ErrNotExist):
 				return statErr
@@ -717,8 +744,8 @@ func parsePorcelainPaths(out string) []string {
 // record. The key is written explicitly in both directions: a repository that
 // moves back to the project must keep the project layout even once a later
 // release defaults a configuration without the key to the store.
-func (a *app) writeMigratedConfig(to workflowPaths, config []byte, report *storeMigrateReport) error {
-	if err := a.writeMigratedFile(to, to.configPath(), config, report); err != nil {
+func (a *app) writeMigratedConfig(to workflowPaths, config []byte, report migratedFileReport, render migratedPathRenderer) error {
+	if err := a.writeMigratedFile(to, to.configPath(), config, report, render); err != nil {
 		return err
 	}
 	// The move owns the current configuration now. Drop the cached value so a
@@ -731,9 +758,9 @@ func (a *app) writeMigratedConfig(to workflowPaths, config []byte, report *store
 // writeMigratedGitignores writes the managed .gitignore of every layout the
 // destination mode owns: the committed .ahm/.gitignore, and — when the records
 // move into the store — the store's own .gitignore beside them.
-func (a *app) writeMigratedGitignores(to workflowPaths, report *storeMigrateReport) error {
+func (a *app) writeMigratedGitignores(to workflowPaths, report migratedFileReport, render migratedPathRenderer) error {
 	for _, gitignore := range to.managedGitignores() {
-		if err := a.writeMigratedFile(to, gitignore.path, gitignore.content, report); err != nil {
+		if err := a.writeMigratedFile(to, gitignore.path, gitignore.content, report, render); err != nil {
 			return err
 		}
 	}
@@ -744,7 +771,7 @@ func (a *app) writeMigratedGitignores(to workflowPaths, report *storeMigrateRepo
 // owned. They are derived, the records they listed just left, and in home mode
 // the committed .gitignore stops ignoring them, so leaving them behind would
 // turn them into untracked files that describe an empty backlog.
-func (a *app) removeSourceIndexes(from workflowPaths, report *storeMigrateReport) error {
+func (a *app) removeSourceIndexes(from workflowPaths, report migratedFileReport, render migratedPathRenderer) error {
 	// The records root index plus one per bucket, the same set index
 	// generation writes.
 	for _, bucket := range []string{"", "active", "completed", "cancelled"} {
@@ -755,7 +782,7 @@ func (a *app) removeSourceIndexes(from workflowPaths, report *storeMigrateReport
 			}
 			return err
 		}
-		report.Removed = append(report.Removed, from.displayPath(path))
+		report.addRemoved(render(from, path))
 		if a.opts.dryRun {
 			continue
 		}
@@ -771,7 +798,7 @@ func (a *app) removeSourceIndexes(from workflowPaths, report *storeMigrateReport
 // lives in the project in both layouts. Post-mutation findings are emitted so a
 // record that fails to parse or a dependency that no longer resolves is reported
 // by the move that exposed it.
-func (a *app) regenerateMigratedIndexes(to workflowPaths, report *storeMigrateReport) error {
+func (a *app) regenerateMigratedIndexes(to workflowPaths, includeADR bool, report migratedFileReport, render migratedPathRenderer) error {
 	tasks, taskErr := a.getTasks()
 	if taskErr != nil {
 		if tasks == nil {
@@ -780,7 +807,7 @@ func (a *app) regenerateMigratedIndexes(to workflowPaths, report *storeMigrateRe
 		a.addWarning("some task files could not be parsed and were skipped: %s", taskErr)
 	}
 	cache := newRecordCache()
-	writes, adrErr := indexWritesForPaths(a.opts.root, tasks, to, cache)
+	writes, adrErr := indexWritesForPathsWithOptions(a.opts.root, tasks, to, cache, includeADR)
 	if adrErr != nil {
 		if writes == nil {
 			return adrErr
@@ -791,7 +818,7 @@ func (a *app) regenerateMigratedIndexes(to workflowPaths, report *storeMigrateRe
 		if !isStaleIndex(nil, path, writes[path]) {
 			continue
 		}
-		if err := a.writeMigratedFile(to, path, []byte(writes[path]), report); err != nil {
+		if err := a.writeMigratedFile(to, path, []byte(writes[path]), report, render); err != nil {
 			return err
 		}
 	}
@@ -812,7 +839,7 @@ func (a *app) regenerateMigratedIndexes(to workflowPaths, report *storeMigrateRe
 // those exact bytes, so a repeated command writes nothing, and records the write
 // in the report. It refuses a path outside the layout's owned roots, like every
 // other workflow write.
-func (a *app) writeMigratedFile(paths workflowPaths, path string, content []byte, report *storeMigrateReport) error {
+func (a *app) writeMigratedFile(paths workflowPaths, path string, content []byte, report migratedFileReport, render migratedPathRenderer) error {
 	existing, err := os.ReadFile(path) // #nosec G304 // path built from a workflow accessor, not user input
 	switch {
 	case err == nil && bytes.Equal(existing, content):
@@ -820,7 +847,7 @@ func (a *app) writeMigratedFile(paths workflowPaths, path string, content []byte
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return err
 	}
-	report.Written = append(report.Written, paths.displayPath(path))
+	report.addWritten(render(paths, path))
 	if a.opts.dryRun {
 		return nil
 	}
