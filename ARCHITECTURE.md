@@ -42,6 +42,10 @@ rather than half-adopted.
   convention (for example, `store:tasks/active/001.md`), and adoption's
   store-root-relative report and refusal paths
   (`store:projects/<dir>/tasks/...`).
+- The label catalog at `.ahm/labels.json`: its path and versioned JSON schema,
+  strict decoding, the advisory `task_label_unknown`,
+  `label_catalog_malformed`, and `label_description_missing` findings, the
+  catalog fields on `task labels`, and `label init` merge and dry-run behavior.
 - The read-only cross-store task view (`task list --all-projects`, `task ready
   --all-projects`): project-qualified IDs, `--fields`, deterministic ordering,
   and warning behavior for missing or unreadable stores.
@@ -66,6 +70,7 @@ location map; this section describes what each group does.
 | Status & prime | `internal/ahm/status.go`, `prime.go` | `status`, `doctor`, and the `prime` state report. |
 | Validation | `internal/ahm/validation.go`, `validation_report.go`, `validation_storage.go`, `validation_tasks.go`, `validation_buckets.go`, `validation_deps.go`, `validation_adrs.go`, `validation_indexes.go`, `validation_links.go` | Workflow validation: the check scopes and entry points, the shared report type and findings rendering, and the per-concern validators for storage and metadata, task records, buckets, duplicate IDs and titles, dependencies, ADRs, generated indexes, and Markdown links. |
 | Tasks | `internal/ahm/tasks.go`, `task_commands.go`, `task_create.go`, `task_import.go`, `task_edit.go`, `task_edit_acceptance.go`, `task_id_counter.go`, `task_list.go`, `task_all_projects.go`, `task_status.go`, `task_find.go`, `task_enum.go`, `task_comment.go`, `task_deps.go`, `task_acceptance.go` | Task model, parsing, rendering, all lifecycle commands, dependency management, acceptance checking, the store's task ID marks, and the read-only cross-store listing over the store registry. |
+| Labels | `internal/ahm/label_catalog.go`, `label_commands.go`, `validation_labels.go` | The project-owned label catalog: strict model and name validation, atomic reads and writes, the `label init` bootstrap and merge, and the unknown-label, malformed-catalog, and missing-description findings. |
 | ADRs | `internal/ahm/adrs.go`, `adr_commands.go` | ADR model, parsing, lifecycle commands. |
 | Indexes | `internal/ahm/indexes.go` | Task and ADR generated index rendering. |
 | Version | `internal/version/version.go` | Binary version injected by release builds. |

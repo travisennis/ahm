@@ -60,6 +60,16 @@ merges the surviving registry entry and task ID marks. See the
 [commands reference](references/cli/commands.md) for their output and
 guarantees.
 
+The optional project-owned catalog at `.ahm/labels.json` documents the label
+vocabulary. `ahm label init` seeds it from current usage plus `type:task` and
+`area:unknown`, preserves existing definitions and descriptions, and never
+rewrites task records. With a catalog, `task labels` adds descriptions and
+defined-but-unused rows, `doctor` warns about used-but-undefined labels, and
+`task edit --add-label` accepts every defined label. A malformed catalog is a
+validation error. The catalog is advisory, checkout-scoped, refused by
+`--project`, and never moved into the home store. See the
+[commands reference](references/cli/commands.md#label-init).
+
 `task list`, `task ready`, `task blocked`, and `task search` share configurable
 deterministic ordering through `--sort` and `--reverse`; for `task search`,
 `--sort` replaces the title/body grouping and `--reverse` requires `--sort`.
@@ -82,9 +92,11 @@ See the [task command reference](references/cli/task-commands.md#task-search-que
 `task edit <id>` replaces a task field when its flag is supplied and leaves the
 field alone when the flag is omitted. It refuses to write the `## Comments` and
 `## Cancellation Reason` body sections, which `task comment` and `task cancel`
-own, and it never writes `status` or `depends_on`. `--add-label` accepts only
-labels some record already carries (see `task labels`); a new label enters
-through `task create --labels`. Targeted acceptance edits are available too:
+own, and it never writes `status` or `depends_on`. Without a catalog,
+`--add-label` accepts only labels some record already carries (see `task
+labels`), and a new label enters through `task create --labels`. With
+`.ahm/labels.json`, it also accepts every defined label and refuses a label
+that is neither defined nor in use. Targeted acceptance edits are available too:
 `--check <item>` and `--check-all` mark unchecked acceptance items, and
 `--acceptance-note`/`--acceptance-note-file` append a one-line note. These edit
 only the acceptance section on an acceptance-only invocation; `--check`

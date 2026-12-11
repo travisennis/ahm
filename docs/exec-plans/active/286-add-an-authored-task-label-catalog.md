@@ -26,10 +26,11 @@ The decision of record is `docs/adr/036-add-an-authored-task-label-catalog.md`. 
 - [x] (2026-12-11) Extend the `task labels` read surface with catalog descriptions, defined-unused rows, and used-undefined marks while preserving the no-catalog output.
 - [x] (2026-12-11) Add the catalog validation findings and the info-tier reporting path.
 - [x] (2026-12-11) Teach `task edit --add-label` to accept catalog-defined labels without changing `task create`.
-- [ ] Add `ahm label init` with dry-run, structured output, merge semantics, and no task writes.
+- [x] (2026-12-11) Add `ahm label init` with dry-run, structured output, merge semantics, and no task writes.
 - [ ] Add `ahm label rename` with dry-run, all-bucket rewrites, catalog update, index regeneration, and retry behavior.
-- [ ] Wire the `label` command group and update the CLI inventories in the same change.
-- [ ] Add focused unit, CLI, home-mode, validation, and no-write tests.
+- [x] (2026-12-11) Wire the `label` command group and update the CLI inventories for `label init`.
+- [x] (2026-12-11) Add focused label-init tests for seeding, merge preservation, idempotence, dry-run, structured output, malformed catalogs, partial parses, skipped names, unreadable records, home mode, and `--project` refusal.
+- [ ] Add focused label-rename tests for all-bucket rewrites, retry recovery, validation, and no-write behavior.
 - [ ] Update the workflow specification, CLI references, task workflow, upgrade guide, glossary, and architecture map.
 - [ ] Run the review and preflight procedures, then `just ci`.
 
@@ -71,9 +72,9 @@ The decision of record is `docs/adr/036-add-an-authored-task-label-catalog.md`. 
   Evidence: `internal/ahm/write.go`, `writeOwned`; `internal/ahm/workflow_paths.go`, `ownedRoots`.
   Consequence: add a `workflowPaths.labelCatalogPath()` accessor and write the catalog through `writeOwned`, never by joining a path at the call site.
 
-- Observation: `label` will be a new top-level command, and the CLI documentation parity test inventories every visible top-level command and subcommand.
+- Observation: `label` is a new top-level command, and the CLI documentation parity test inventories every visible top-level command and subcommand.
   Evidence: `internal/ahm/cli_doc_parity_test.go`; `docs/references/cli/commands.md`.
-  Consequence: add `label` to the top-level inventory, add a `label-subcommands` inventory for `init` and `rename`, and update the CLI reference in the same change as the wiring.
+  Consequence: `label` is now in the top-level inventory and `label init` is in the checked `label-subcommands` inventory. Adding `label rename` must extend that block in the same change.
 
 ## Decision Log
 
@@ -129,7 +130,7 @@ The decision of record is `docs/adr/036-add-an-authored-task-label-catalog.md`. 
 
 ## Outcomes & Retrospective
 
-No implementation outcomes yet. ADR 036 and this ExecPlan are complete; the implementation milestones remain. When the work is complete, this section must record the actual behavior, the tests and full verification that passed, any gaps (especially the home-mode branch-scope limitation and the absence of aliases and strict enforcement), and the lesson learned from introducing the first info-tier finding.
+M1 through M3 are implemented on `feat/label-catalog`. The catalog model validates and writes `.ahm/labels.json` atomically; `task labels`, workflow validation, and `task edit --add-label` consume it without changing the no-catalog behavior. M3 adds `ahm label init`, which merges used labels and defaults into the project catalog, preserves existing definitions, skips unrepresentable historical names with a warning, and supports dry-run and structured output without rewriting task records or indexes. Focused tests, the full Go suite, CLI documentation parity, Markdown lint, and `GOTOOLCHAIN=go1.27.5 just ci` pass. The final retrospective still owes the rename outcome, the full documentation set, the home-mode branch-scope limitation, and the absence of aliases and strict enforcement.
 
 ## Context and Orientation
 
@@ -407,6 +408,8 @@ The new production code lives in `internal/ahm/label_catalog.go` and `internal/a
 Reused functions and types include `withWorkflowRecordLock`, `getTasks`, `taskLabelSet`, `parseList`, `formatList`, `renderTask`, `writeOwned`, `writeIndexes`, `displayPath`, `detectRootForCheckout`, and the shared emitter. No new dependency, external command, network call, or Git ref operation is required.
 
 ## Revision Notes
+
+- 2026-12-11: M3 complete. Added the `label` command group and `label init`, which seeds used labels plus `type:task` and `area:unknown`, preserves existing catalog order and descriptions, appends missing names sorted, warns on partial task parses, skips unrepresentable used names with a warning, and writes only the project catalog. Real runs hold the record lock; dry runs take no lock and write nothing. Text, JSON, and plain reports cover created, updated, unchanged, and dry-run states. Updated the CLI inventories and references, the CLI overview, and the architecture map. Focused tests, `go test ./...`, `just cli-parity`, `just docs-md-lint`, and `GOTOOLCHAIN=go1.27.5 just ci` pass; the first review had no blocking findings, both documentation/plan should-fix items were addressed, and the fresh re-review found no remaining findings.
 
 - 2026-12-11: M2 complete. `task labels` keeps the no-catalog text and JSON output byte-identical, adds defined-unused and used-undefined rows plus `description`/`defined` when a catalog is present, and fails closed on a malformed catalog. Workflow validation now reports `task_label_unknown`, `label_catalog_malformed`, and `label_description_missing` through both the disk-reading and reused mutation paths; `status`, `doctor`, and `prime` pick up the same findings. `task edit --add-label` accepts catalog definitions without changing the no-catalog rule or `task create`. Focused tests cover exact compatibility output, catalog rows, malformed catalogs, empty catalogs, records-only and links-scope skipping, mutation-state reuse, and status/doctor/prime tiers.
 

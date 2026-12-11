@@ -17,9 +17,9 @@ which is hand-edited: there is no `ahm config` command, by design (see [ADR
 ## Command Inventory
 
 The blocks below are machine-checked against the Cobra command tree by
-`just cli-parity`: every visible top-level command, `adr` subcommand, and
-`store` subcommand appears in one of them, and nothing else does. Add or
-remove a command in `internal/ahm/cli.go`, `adr_commands.go`, or
+`just cli-parity`: every visible top-level command, `adr`, `label`, and `store`
+subcommand appears in one of them, and nothing else does. Add or remove a
+command in `internal/ahm/cli.go`, `adr_commands.go`, `label_commands.go`, or
 `store.go` and update the matching block in the same change. Command aliases
 are inventoried here too, so an alias anywhere in the tree belongs on this
 page.
@@ -31,6 +31,7 @@ doctor
 help
 index
 init
+label
 prime
 status
 store
@@ -48,6 +49,10 @@ propose
 reject
 show
 supersede
+```
+
+```text ahm-inventory label-subcommands
+init
 ```
 
 ```text ahm-inventory store-subcommands
@@ -78,8 +83,8 @@ documented nor inventoried, because a user cannot reach it from help.
 All non-task commands share these guarantees unless stated otherwise:
 
 - **`--dry-run`**: previews the operation without writing files. Supported by
-  `init`, `index`, `adr create`, ADR lifecycle commands, `store path`,
-  `store unregister`, `store adopt`, and `store migrate`.
+  `init`, `index`, `adr create`, ADR lifecycle commands, `label init`,
+  `store path`, `store unregister`, `store adopt`, and `store migrate`.
 - **`--json` / `--plain`**: structured output mode. Unsupported commands print
   text regardless of the flag.
 
@@ -328,6 +333,57 @@ is present.
   wrote the config after moving the records, so the legacy file is stale.
 - `--dry-run` previews every write without touching the filesystem, the store
   directory included.
+
+### `label`
+
+Manages the project-owned label catalog at `.ahm/labels.json`. The catalog is
+optional, committed, and advisory: task labels remain valid without a
+definition, and `ahm init` never creates, rewrites, or removes it. A malformed
+catalog is a workflow validation error. See
+[ADR 036](../../adr/036-add-an-authored-task-label-catalog.md).
+
+### `label init`
+
+Creates or extends `.ahm/labels.json` from the labels task records use plus the
+defaults `type:task` and `area:unknown`.
+
+**Guarantees:**
+
+- Preserves every existing definition, its description, and its position.
+  Missing names are appended in sorted order, so a repeated run is idempotent
+  and reports the file unchanged.
+- Reads task records from the resolved layout in both project and home modes,
+  but always writes the catalog in the project checkout. It never creates a
+  catalog in the home store.
+- Skips a used label whose name the catalog cannot store and warns with the
+  label and its record count. The record is left untouched and the label stays
+  used-but-undefined for `doctor` to report.
+- A real run takes the record lock while it reads task usage and writes the
+  catalog, so the seed cannot change between the scan and the write.
+  `--dry-run` takes no lock.
+- An unreadable records root or task bucket exits 1 and writes no catalog.
+  Individual task files that cannot be parsed warn, are skipped, and leave the
+  readable records to seed the catalog.
+- Never rewrites a task record, regenerates an index, or calls `ahm init`.
+- A malformed catalog is an error: the command exits 1 and leaves the file
+  byte-identical.
+- `--dry-run` computes the same merge and report without writing the catalog or
+  taking the record lock.
+- Refuses `--project` with the standard checkout-required usage error (exit 2).
+- Text output prints one action line naming the catalog (`created`, `updated`,
+  or `unchanged`, or `would ...` under `--dry-run`), one `add <label>` line per
+  added definition, and a final `total:` count. `--json` and `--plain` emit
+  `path`, `dry_run`, `created`, `added` (always an array), and `total`.
+
+For example:
+
+```text
+created .ahm/labels.json
+  add area:cli
+  add area:unknown
+  add type:task
+total: 3
+```
 
 ### `store`
 

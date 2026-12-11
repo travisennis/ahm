@@ -357,6 +357,7 @@ Examples:
 	}))
 	root.AddCommand(a.adrCommand())
 	root.AddCommand(a.taskCommand())
+	root.AddCommand(a.labelCommand())
 	root.AddCommand(a.storeCommand())
 	return root
 }

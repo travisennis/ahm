@@ -57,6 +57,7 @@ func TestCLIDocumentationParity(t *testing.T) {
 		{globalContractPage, "global-flags", globalFlagNames(root)},
 		{commandsPage, "commands", subcommandNames(root)},
 		{commandsPage, "adr-subcommands", subcommandNames(mustChildCommand(t, root, "adr"))},
+		{commandsPage, "label-subcommands", subcommandNames(mustChildCommand(t, root, "label"))},
 		{commandsPage, "store-subcommands", subcommandNames(mustChildCommand(t, root, "store"))},
 		{commandsPage, "command-aliases", aliasEntries(root)},
 		{taskCommandsPage, "task-subcommands", subcommandNames(task)},
