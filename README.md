@@ -82,11 +82,13 @@ or remove it.
 
 `ahm` never commits, stages, pushes, opens pull requests, or patches project
 source, and it makes no network requests. Every write is explicit and confined
-to state `ahm` owns: task records and generated indexes under the resolved
+to workflow state: task records and generated indexes under the resolved
 records root, the store registry and per-project state when home mode is
-active, ADRs under `docs/adr/`, `.ahm/config.json`, and the managed
-`.ahm/.gitignore` files. Project-mode task records are committed files;
-home-mode task records are machine-local. Git is the only program `ahm` runs.
+active, ADRs under `docs/adr/`, `.ahm/config.json`, the managed
+`.ahm/.gitignore` files, and the project-owned `.ahm/labels.json` when
+`ahm label init` or `ahm label rename` writes it. Project-mode task records are
+committed files; home-mode task records are machine-local. Git is the only
+program `ahm` runs.
 
 ## Development
 

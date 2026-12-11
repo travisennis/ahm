@@ -327,6 +327,109 @@ scans the project's `.ahm/` state directory and,
 in home mode, the store project's state directory; it never walks the whole
 repository or store root.
 
+### Task Label Catalog
+
+The optional label catalog is the committed project file `.ahm/labels.json`.
+It records the project's authored label vocabulary independently of where task
+records live. In home mode the catalog stays in the checkout while the records
+remain in the shared store. `ahm init` never creates, reconciles, overwrites,
+or removes it; `ahm store migrate` and `ahm store adopt` never move it.
+
+The file is a versioned JSON object:
+
+```json
+{
+  "version": 1,
+  "labels": [
+    {
+      "name": "area:cli",
+      "description": "Command-line interface and argument parsing."
+    }
+  ]
+}
+```
+
+`version` must be `1`, and `labels` must be an array. Each entry requires a
+case-sensitive `name` and may include a `description`. The decoder is strict:
+a non-object document, trailing JSON, unknown fields, an unsupported version, a
+missing or non-array `labels` value, duplicate names, non-string values, invalid
+names, and descriptions containing CR or LF are errors. A name must be
+non-empty, contain no comma or CR/LF, have no leading or trailing whitespace,
+avoid the `-` and `[]` sentinels, and round-trip as exactly one value through
+the task labels parser; internal spaces are allowed. Descriptions are optional
+single-line strings. An absent or empty description is valid and means
+undocumented, not undefined. There is no color field, YAML form, or alias field.
+The `labels` array preserves authoring order; `task labels` sorts its rows by
+label name.
+
+The catalog is advisory in version one. A missing catalog leaves every command
+and output exactly as it was before the catalog existed. The catalog does not
+constrain `task create`: `task create --labels` accepts a label no record has
+used and does not consult the catalog when validating it.
+`task edit --add-label` uses the catalog as a typo guard: it accepts a label
+that is defined in the catalog or already used
+by a task, and rejects a label that is neither. A malformed catalog is an error
+for a command that needs it, rather than a fallback to the derived vocabulary.
+After any successful mutation, the shared workflow validation may report the
+same catalog findings as warnings without changing the command's result or
+exit code.
+
+`ahm task labels` remains the read surface. Without a catalog its text and JSON
+output are unchanged. With a catalog it adds `defined` and `description` fields
+to every row, includes defined-but-unused labels with zero counts, and marks a
+used-but-undefined label as `defined=false` with an empty description. The
+workflow validation scope reports the catalog's three findings:
+
+- `label_catalog_malformed` is an error for an unreadable file or any strict
+decoding or schema failure. `status` and `doctor` exit 1; `prime` lists it at
+error severity without changing its exit code, and a successful mutation may
+surface it as a warning.
+- `task_label_unknown` is one warning per label used by at least one task but
+  absent from the catalog. It names the label, its record count, the catalog,
+  and the `ahm label init` or hand-edit remediation.
+- `label_description_missing` is one info finding when one or more defined
+  labels have no description. It does not change `validation.ok`, and `prime`
+  and post-mutation reporting omit info-tier findings.
+
+Defined-but-unused labels produce no finding. A missing catalog produces none
+of them. Under `--project`, no catalog is read and `task labels` keeps its
+derived view. `--all-projects` is limited to `task list` and `task ready`, so
+no label surface sees it.
+
+The catalog is checkout-scoped while home-mode records are shared across
+branches and clones that resolve to the same project key. A label used by
+another branch's records can therefore be absent from the current branch's
+catalog. That state is a warning, not invalid data, and must not be treated as
+a typo by a command that only reads records. A home-mode `label rename` rewrites
+the shared backlog and warns about that effect; it updates the current
+checkout's catalog, never a store copy.
+
+`ahm label init` is the bootstrap path. It seeds every label used across the
+resolved records buckets plus the default `type:task` and `area:unknown`
+labels, preserves existing definitions, descriptions, and order, and appends
+missing names in sorted order. It never rewrites a task record or regenerates
+indexes, and a repeated run is idempotent. It seeds names without inventing
+descriptions. A used label that cannot satisfy the name grammar is skipped with
+a warning and remains used-but-undefined.
+
+`ahm label rename <old> <new>` retires a defined label. It requires an existing
+catalog and a defined `old` label, except for the already-renamed no-op
+described below, and rewrites every record carrying `old` in the
+active, completed, and cancelled buckets, preserves the first resulting `new`
+position while collapsing later duplicates, leaves unrelated records untouched,
+and stamps each rewritten record with `updated`. It writes every record first,
+the catalog second, and regenerated indexes last. When `new` is undefined, the
+old definition keeps its position and description under the new name; when
+`new` is already defined, its definition and description win and the old entry
+is removed. A defined-but-unused rename changes only the catalog. An interrupted
+run is safe to repeat; the already-renamed state is a no-op that regenerates
+indexes. There are no aliases in version one.
+
+Both label commands are checkout-scoped and refuse `--project`. A real mutation
+takes the record lock; `--dry-run` takes no lock and writes no records, catalog,
+indexes, or lock directory. Neither command performs a network or Git ref
+operation.
+
 ## File Ownership Boundary
 
 `ahm` owns the workflow files it installs, maintains, generates, and upgrades.
@@ -364,7 +467,12 @@ The ownership categories are:
    ADRs under `docs/adr/` remain project-owned durable documentation and use
    `ahm adr` lifecycle commands.
 
-5. **`AGENTS.md`** — project-owned. `ahm init` and `--force`
+5. **Label catalog** — `.ahm/labels.json` is project-owned, optional, and
+   committed. `ahm init` never creates, reconciles, overwrites, or removes it.
+   `label init` and `label rename` write it atomically, and no command moves it
+   into the home store.
+
+6. **`AGENTS.md`** — project-owned. `ahm init` and `--force`
    never create, overwrite, or remove `AGENTS.md`. Bootstrap text is README
    prose the project writes for itself; `ahm` prints no snippet and inspects
    no project instruction file.
@@ -373,7 +481,8 @@ In home mode, the store's per-project directory is ahm-owned working state:
 its `.gitignore`, generated indexes, `project.json`, and `.lock/` are managed
 there, while `<store>/registry.json` is machine-level derived data. The
 project root remains the only place `ahm` writes committed workflow state
-(`.ahm/config.json`, the committed `.ahm/.gitignore`, and ADRs).
+(`.ahm/config.json`, the committed `.ahm/.gitignore`, `.ahm/labels.json` when a
+label command creates or updates it, and ADRs).
 
 Workflow validation is read-only. `status` and `doctor` report missing or stale
 generated indexes, duplicate task IDs across task files, duplicate active-task
@@ -401,6 +510,12 @@ the record count, points at `ahm store adopt --from <old-key>`, and suppresses
 `store_dir_unreadable` for the missing directory the key change explains. The
 repair warns about any second stale entry it leaves behind, because the finding
 no longer fires once the current key holds records.
+The optional label catalog is part of the workflow validation set: a malformed
+catalog is the error-tier `label_catalog_malformed` finding, each used label
+without a definition is a warning-tier `task_label_unknown` finding, and
+missing descriptions are one info-tier `label_description_missing` finding.
+A missing catalog adds none. All three point at the catalog path; a `--project`
+selection reads no catalog.
 Link discovery uses the current record root for tasks
 plus ADR source files and, when ADR records exist, the generated ADR index
 under `docs/adr/`; it does not scan general project documentation or
@@ -421,8 +536,8 @@ validation groups over the managed workflow surface.
 Supported scopes:
 
 - `workflow` — workflow metadata, task front matter, dependency cycles, task
-  bucket placement, ADR records, generated index freshness. This is the core
-  workflow validation set.
+  bucket placement, ADR records, generated index freshness, and the optional
+  label catalog. This is the core workflow validation set.
 - `links` — Markdown cross-reference resolution within task and ADR records
   and their generated indexes: relative link existence and the `ahm:`
   reference scheme. Link validation is independent
@@ -530,9 +645,12 @@ Examples of the rendered representation:
 `ahm task create` rejects titles and labels with leading or trailing whitespace,
 newlines, or carriage returns. It also canonicalizes an empty `--labels` value
 to the `-` sentinel so that every accepted value round-trips. `ahm task
-create --labels` sets the full label set and is the only path that introduces a
-label no record carries yet; `ahm task edit --add-label` accepts only labels the
-records already use, the vocabulary `ahm task labels` reports.
+create --labels` sets the full label set, accepts labels no record has used yet,
+and does not consult the label catalog, so it can introduce a label that is
+initially undefined. Without a catalog, `ahm task edit --add-label` accepts only
+labels the records already use, the vocabulary `ahm task labels` reports. With
+`.ahm/labels.json`, `--add-label` also accepts every catalog-defined label. See
+[Task Label Catalog](#task-label-catalog).
 
 Unsupported forms that produce a parse error:
 

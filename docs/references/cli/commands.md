@@ -346,7 +346,8 @@ catalog is a workflow validation error. See
 
 The command group has two operations: `label init` bootstraps or extends the
 catalog from current usage, and `label rename` retires a defined label across
-every bucket. Both are checkout-scoped and refuse `--project`.
+every bucket. Both are checkout-scoped and refuse `--project`. Neither performs
+a network or Git ref operation.
 
 ### `label init`
 

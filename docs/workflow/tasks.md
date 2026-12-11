@@ -36,6 +36,10 @@ When choosing from the queue:
    stated order or the order shown by `ahm task ready`.
 5. Use `--label` filters when the user asks for work in a particular area or
    risk category. Run `ahm task labels` to inspect the current vocabulary.
+   When `.ahm/labels.json` exists, read it before choosing labels; its
+   descriptions are the authored intent. A label can be defined and valid
+   while no task uses it, and a task can carry a label the catalog does not
+   define. Definitions are advisory in version one.
 
 Before editing, read the full task and inspect the relevant repository state.
 If the task is vague, stale, or conflicts with the current implementation,
@@ -76,6 +80,21 @@ Use metadata to support those decisions:
   a design plan before implementation.
 - Every task should have stable `type:*` and `area:*` labels. Add `risk:*`
   labels only when they affect routing or verification.
+
+When the project has a label catalog:
+
+- Prefer a label defined in `.ahm/labels.json` or already in use by a record.
+  A defined-but-unused label is valid and exists so that new work can use it.
+- The definitions are advisory. `task create --labels` accepts a label outside
+  the catalog, and the record remains valid, but `doctor` reports the
+  used-but-undefined label until the catalog defines it. Do not treat an
+  undefined label as the intended vocabulary for new work.
+- To introduce a label, define it in `.ahm/labels.json` by hand or run
+  `ahm label init` to seed labels already in use, then add the description.
+  Descriptions are optional single-line strings.
+- Retire a defined label with `ahm label rename <old> <new>` rather than
+  editing records by hand. In home mode the rename rewrites the shared backlog,
+  not just the current branch.
 
 ## Work A Task
 

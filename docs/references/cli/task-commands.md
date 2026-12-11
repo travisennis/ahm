@@ -224,9 +224,12 @@ records root, so clones that share a home store serialize on the same lock.
   flag sets. A value containing a newline or carriage return is a usage error.
 - Title and `--labels` must not contain leading/trailing whitespace, newlines,
   or carriage returns. Empty labels canonicalize to `-`.
-- `--labels` sets the full label set and accepts labels no record has used yet,
-  so it is how a new label enters the vocabulary that `task edit --add-label`
-  then accepts.
+- `--labels` sets the full label set and accepts labels no record has used yet.
+  It does not consult `.ahm/labels.json` when accepting a label: a label
+  introduced here is valid even when undefined, and, when a catalog exists,
+  `doctor` reports it as `task_label_unknown` until the catalog defines it.
+  With a catalog, a defined-but-unused label can also be applied through
+  `task edit --add-label`.
 - `--depends-on <ids>` accepts a comma-separated list of task IDs. Each ID is
   resolved with the normal ID resolution rules, canonicalized to the
   zero-padded form, and written to the `depends_on` field sorted by ID. A
@@ -261,7 +264,7 @@ is reachable.
 | `-t, --title` | Replace the title. |
 | `-p, --priority` | Replace the priority. |
 | `--effort` | Replace the effort. |
-| `--add-label` | Add a label the records already use; comma-separated or repeatable. |
+| `--add-label` | Add an in-use or catalog-defined label; comma-separated or repeatable. |
 | `--remove-label` | Remove a label; comma-separated or repeatable. |
 | `--external-ref` | Replace the external reference; an empty value clears it. |
 | `--parent` | Replace the parent task ID. The parent must exist and be top-level. |
@@ -280,13 +283,19 @@ is reachable.
   never clobber labels the caller did not name. `--labels` remains create-only.
   Each accepts a comma-separated list and may be repeated. `-` and `[]` are the
   empty-list sentinels of the front-matter format, not labels, and are refused.
-- `--add-label` accepts only labels already in use by some record, which is the
-  vocabulary `ahm task labels` reports; an unknown label is a usage error that
-  names the label. A caller introducing a genuinely new label does so through
-  `task create --labels`, the only path that extends the vocabulary.
-  `--remove-label` is not checked: removing a label the record does not carry is
-  a no-op, so idempotent cleanup does not fail. A corpus that carries no labels
-  at all has an empty vocabulary, so an addition is accepted unchecked.
+- `--add-label` accepts a label already in use by some record or defined in
+  `.ahm/labels.json`. Without a catalog, only in-use labels are known; a corpus
+  that carries no labels at all accepts an addition unchecked. With a catalog,
+  an empty catalog is an authored vocabulary with nothing in it and rejects an
+  addition that is not in use. A label that is neither defined nor in use is a
+  usage error that names the label. A malformed catalog is an error rather than
+  a fallback to used labels. A caller introducing a genuinely new undefined
+  label can still do so through `task create --labels`, which does not consult
+  the catalog for label validity; that label remains valid and, when a catalog
+  exists, `doctor` warns until the catalog defines it. Under `--project`, no
+  catalog is read, so the in-use vocabulary is the only source for an addition.
+- `--remove-label` is not checked: removing a label the record does not carry is
+  a no-op, so idempotent cleanup does not fail.
 - `--section <name>` replaces exactly that heading section, creating it at the
   end of the body when absent, and leaves every other section byte-identical.
   The heading is matched case-insensitively at `##` or `###`. Fenced and
@@ -381,10 +390,12 @@ is reachable.
   heading or bare heading marker, a checklist marker, or a code fence is
   refused so the note cannot open a section or code block. A check against a
   missing acceptance section is a usage error.
-- `--add-label <label>` where no record carries `<label>`. The message names the
-  label and points at `ahm task labels` and `task create --labels`. `--force`
-  does not override this; it is a usage error, not a write guard, and it is
-  checked in `--dry-run` too.
+- `--add-label <label>` where no record carries `<label>` and, when a catalog
+  exists, `<label>` is not defined. The message names the label and points at
+  `ahm task labels` and, for a new label, `task create --labels` or a catalog
+  definition. A malformed catalog is an error. `--force` does not override the
+  refusal; it is a usage error, not a write guard, and it is checked in
+  `--dry-run` too.
 - `--section Comments` and `--section "Cancellation Reason"`. Those sections
   are owned by `task comment` and `task cancel` respectively, and the message
   names the owning command. `--force` does not override this.
@@ -552,7 +563,27 @@ structured consumer that needs the matched field reads `body`.
 
 ### `task labels`
 
-Lists all unique labels across all tasks with per-label counts.
+Lists every unique label across all tasks with per-label counts: `total`,
+`active`, `open`, and `ready`. Rows are sorted by label.
+
+Without `.ahm/labels.json`, the command prints only the count fields and its
+text and JSON output are byte-identical to the pre-catalog behavior.
+
+With a catalog:
+
+- Each text row appends `defined=true|false description="<text>"`. An empty
+  description renders as `description=-`.
+- Every catalog definition appears, so a defined-but-unused label has zero
+  counts.
+- A label used by a record but absent from the catalog appears with
+  `defined=false`.
+- JSON rows gain `description` and `defined`; an empty description is `""`.
+  The fields are omitted entirely when no catalog exists.
+
+A malformed catalog exits 1. `--project` selects records without a checkout,
+so it reads no catalog and keeps the derived output. Defined-but-unused labels
+are valid; a used-but-undefined label is valid too and `doctor` reports it as
+the warning-tier `task_label_unknown` finding.
 
 ### `task start <id>`
 

@@ -47,6 +47,60 @@ dependents, and every other status transition clear them.
 release — including any hand-edited ones — warn until a reason is recorded,
 by hand or with `ahm task block`.
 
+## Adopting a Label Catalog
+
+The label catalog is optional and opt-in. No repository is required to
+migrate: without `.ahm/labels.json`, `task labels`, `task create`, and
+`task edit` keep their previous behavior, `ahm init` does not create the file,
+and validation adds no catalog findings.
+
+To adopt it, preview the bootstrap and then run it:
+
+```bash
+ahm --dry-run label init
+ahm label init
+```
+
+`label init` reads every task in the resolved layout and seeds every used
+label plus the defaults `type:task` and `area:unknown`. It preserves existing
+definitions, descriptions, and order, appends missing names in sorted order,
+is idempotent, and never rewrites a task record or an index. The first run
+creates the file if it is absent; commit `.ahm/labels.json` with the project.
+In home mode the file stays in the checkout even though the records are shared
+in the store.
+
+Then edit `.ahm/labels.json` by hand to add descriptions and any
+defined-but-unused labels. Each definition needs a name and may have a
+single-line description. Names are case-sensitive and must round-trip through
+the task labels field. Do not add aliases or color fields; version one has
+neither. Missing or empty descriptions are valid.
+
+Inspect the result:
+
+```bash
+ahm task labels
+ahm doctor
+```
+
+With a catalog, `task labels` shows `defined` and `description`, includes
+defined-but-unused labels with zero counts, and marks used-but-undefined labels
+`defined=false`. `doctor` reports a malformed catalog as an error, each
+used-but-undefined label as a warning, and missing descriptions as one info
+finding. A defined-but-unused label is valid and produces no finding.
+`task edit --add-label` now accepts defined labels as well as labels already in
+use; `task create` still accepts any valid label and does not consult the
+catalog. A malformed catalog is refused by commands that need it.
+
+In home mode the catalog is checkout-scoped while records are shared across
+branches and clones. A label used in the store but missing from the current
+branch's catalog warns rather than failing. `ahm label rename <old> <new>`
+retires a defined label, rewriting every affected record in the shared backlog
+and warning about the cross-branch effect. It updates records first, the
+catalog second, and indexes last; an interrupted run can be repeated.
+
+Neither `label init` nor `label rename` performs a network or Git ref
+operation.
+
 ## Moving Task Records To The Home Store
 
 Existing repositories keep task records in the project until they opt in to

@@ -31,8 +31,8 @@ The decision of record is `docs/adr/036-add-an-authored-task-label-catalog.md`. 
 - [x] (2026-12-11) Wire the `label` command group and update the CLI inventories for `label init` and `label rename`.
 - [x] (2026-12-11) Add focused label-init tests for seeding, merge preservation, idempotence, dry-run, structured output, malformed catalogs, partial parses, skipped names, unreadable records, home mode, and `--project` refusal.
 - [x] (2026-12-11) Add focused label-rename tests for all-bucket rewrites, retry recovery, validation, and no-write behavior.
-- [ ] Update the workflow specification, CLI references, task workflow, upgrade guide, glossary, and architecture map.
-- [ ] Run the review and preflight procedures, then `just ci`.
+- [x] (2026-12-11) Update the workflow specification, CLI references, task workflow, upgrade guide, glossary, and architecture map.
+- [x] (2026-12-11) Run the review and preflight procedures, then `just ci`.
 
 ## Surprises & Discoveries
 
@@ -138,7 +138,7 @@ The decision of record is `docs/adr/036-add-an-authored-task-label-catalog.md`. 
 
 ## Outcomes & Retrospective
 
-M1 through M4 are implemented on `feat/label-catalog`. The catalog model validates and writes `.ahm/labels.json` atomically; `task labels`, workflow validation, and `task edit --add-label` consume it without changing the no-catalog behavior. M3 adds `ahm label init`, which merges used labels and defaults into the project catalog, preserves existing definitions, skips unrepresentable historical names with a warning, and supports dry-run and structured output without rewriting task records or indexes. M4 adds `ahm label rename`, which rewrites every affected record in every bucket, preserves the first new label position while collapsing duplicates, updates `updated` timestamps, moves or preserves catalog descriptions, regenerates indexes last, supports both retry interruption points, and fails before writing if a record cannot be parsed. Focused tests, the full Go suite, CLI documentation parity, Markdown lint, and `GOTOOLCHAIN=go1.27.5 just ci` pass. The final retrospective still owes the full documentation set, the home-mode branch-scope limitation, and the absence of aliases and strict enforcement.
+M1 through M5 are implemented on `feat/label-catalog`. The catalog model validates and writes `.ahm/labels.json` atomically; `task labels`, workflow validation, and `task edit --add-label` consume it without changing the no-catalog behavior. M3 adds `ahm label init`, which merges used labels and defaults into the project catalog, preserves existing definitions, skips unrepresentable historical names with a warning, and supports dry-run and structured output without rewriting task records or indexes. M4 adds `ahm label rename`, which rewrites every affected record in every bucket, preserves the first new label position while collapsing duplicates, updates `updated` timestamps, moves or preserves catalog descriptions, regenerates indexes last, supports both retry interruption points, and fails before writing if a record cannot be parsed. M5 documents the format, advisory policy, home-mode branch-scope limitation, command semantics, no-catalog compatibility, findings, and opt-in adoption across the workflow specification, CLI references, task workflow, upgrade guide, glossary, and CLI overview. The documentation review found four should-fix issues and several nits; all were corrected, and the re-review found no new findings. Final `just docs-md-lint`, `just cli-parity`, `git diff --check`, and `GOTOOLCHAIN=go1.27.5 just ci` pass. Task acceptance and completion remain.
 
 ## Context and Orientation
 
@@ -401,7 +401,6 @@ The new production code lives in `internal/ahm/label_catalog.go` and `internal/a
     func (a *app) labelCommand() *cobra.Command
     func (a *app) labelInit() error
     func (a *app) labelRename(old string, new string) error
-    func (a *app) readLabelCatalogForEdit() (labelCatalog, bool, error)
     func summarizeTaskLabels(tasks []Task, cat *labelCatalog) []taskLabelSummary
     func validateLabelCatalogRecords(paths workflowPaths, tasks []Task, report *validationReport)
     func (r *validationReport) addInfo(code string, path string, message string)
@@ -416,6 +415,8 @@ The new production code lives in `internal/ahm/label_catalog.go` and `internal/a
 Reused functions and types include `withWorkflowRecordLock`, `getTasks`, `taskLabelSet`, `parseList`, `formatList`, `renderTask`, `writeOwned`, `writeIndexes`, `displayPath`, `detectRootForCheckout`, and the shared emitter. No new dependency, external command, network call, or Git ref operation is required.
 
 ## Revision Notes
+
+- 2026-12-11: M5 complete. Documented the catalog format, name and description rules, advisory policy, no-catalog compatibility, validation tiers and paths, home-mode branch scope and shared-backlog behavior, `label init`/`label rename` semantics, retry ordering, dry-run and locking, and the absence of network or ref operations across the workflow specification, task command reference, finding table, task workflow, upgrade guide, glossary, CLI overview, commands reference, and global output contract. Added the catalog to the README safety write list and corrected the project-selector refusal list. `just docs-md-lint` (81 files, 0 issues), `just cli-parity`, `git diff --check`, and `GOTOOLCHAIN=go1.27.5 just ci` pass. The review found four should-fix documentation issues; all were fixed and the re-review found none.
 
 - 2026-12-11: M4 complete. Added `ahm label rename`, including catalog and name validation, all-bucket rewrites, first-position/deduplicating label mapping, `updated` timestamps, catalog description movement or preservation, records-first/catalog-second/indexes-last ordering, and retry hooks at both interruption points. The report includes old/new names, display-path record lists, dry-run wording, and structured `changed` and `catalog_changed` fields. An unparseable record fails the rename before any write, because the command cannot prove it found every carrier of the old label. Enum parse errors now leave path labeling to their caller, so home-mode refusals render `store:tasks/...` without leaking the absolute store path. CLI inventories, command references, the CLI overview, the architecture map, and this plan are updated. Focused and full tests cover all buckets, dedupe, unrelated records, existing-new descriptions, defined-unused labels, validation refusals, malformed catalogs and unparseable records, dry-run no-write, both retry paths, partial record sets, and home mode.
 

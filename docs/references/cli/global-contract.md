@@ -259,7 +259,12 @@ mode:
   With `--all-projects`, `task list` and `task ready` prefix each ID with its
   project key; `--fields` switches to an aligned table, and `--plain` switches
   to tab-separated rows without a header.
-- `task labels` prints label summary lines.
+- `task labels` prints label summary lines. Without `.ahm/labels.json`, each
+  line ends after `ready=...` and each JSON row carries only `label`, `total`,
+  `active`, `open`, and `ready`. With a catalog, a text line appends
+  `defined=true|false description="<text>"` (an empty description renders as
+  `-`), a JSON row adds `defined` and `description`, and defined-but-unused
+  labels appear with zero counts.
 - `task show` prints the task Markdown file unless `--json` is used.
 - Task status transitions print `<id> -> <status>`; if the task already has the target status, prints `<id> already <status>` instead and skips writing.
 - Dependency updates print `<id> depends_on: <dependencies>`; if the dependency is already present (add) or absent (remove), prints `<id> already depends on <dep>` or `<id> does not depend on <dep>` instead and skips writing.
