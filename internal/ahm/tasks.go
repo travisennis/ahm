@@ -54,7 +54,7 @@ func taskFilePathsFor(paths workflowPaths) ([]taskFileInfo, error) {
 			// ERROR_PATH_NOT_FOUND there, and Errno.Is accepts it as
 			// os.ErrNotExist, so a regular file at the bucket's path reads as
 			// absent. Stat to tell the two apart, and skip only the genuinely
-			// absent one. adrFilePaths has the same guard for the same reason.
+			// absent one. adrFilePaths performs the equivalent ancestor check.
 			info, statErr := os.Stat(dir)
 			if errors.Is(statErr, os.ErrNotExist) {
 				continue

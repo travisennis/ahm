@@ -243,6 +243,19 @@ func TestAdrFilePathsExcludesCaseVariants(t *testing.T) {
 	}
 }
 
+func TestAdrFilePathsReportsNonDirectoryAncestor(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "docs"), "not a directory\n")
+
+	_, err := adrFilePaths(root)
+	if err == nil {
+		t.Fatal("expected non-directory docs ancestor to fail")
+	}
+	if got, want := err.Error(), "reading docs: not a directory"; got != want {
+		t.Errorf("adrFilePaths error = %q, want %q", got, want)
+	}
+}
+
 func TestCollectADRsCurrentRepoRecords(t *testing.T) {
 	root := filepath.Clean(filepath.Join("..", ".."))
 	adrs, err := collectADRs(root)

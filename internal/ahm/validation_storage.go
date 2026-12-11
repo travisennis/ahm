@@ -239,8 +239,8 @@ func validateRecordsNotInProject(paths workflowPaths, report *validationReport) 
 		// cannot carry that distinction on Windows: syscall.ENOTDIR is
 		// ERROR_PATH_NOT_FOUND there, and Errno.Is accepts it as
 		// os.ErrNotExist, so a regular file at the bucket's path would read as
-		// absent and be skipped. adrFilePaths carries the same exact-path guard
-		// for the same reason.
+		// absent and be skipped. adrFilePaths checks each existing ancestor for
+		// the same reason.
 		info, err := os.Stat(dir)
 		if errors.Is(err, os.ErrNotExist) {
 			continue

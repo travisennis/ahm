@@ -36,25 +36,26 @@ type ADR struct {
 	ParseError     string
 }
 
-// adrFilePaths collects the ADR markdown paths under root. It stats before it
-// reads so that a path which exists but is not a directory is reported the same
-// way on every platform. os.ReadDir cannot carry that distinction on Windows:
-// syscall.ENOTDIR is ERROR_PATH_NOT_FOUND there, and Errno.Is accepts
-// ERROR_PATH_NOT_FOUND as os.ErrNotExist, so a regular file at the ADR
-// directory's path reads as absent rather than as a non-directory.
+// adrFilePaths collects the ADR markdown paths under root. It walks the ADR
+// directory's existing components before it reads so that a regular file at or
+// above that path is reported the same way on every platform. os.ReadDir
+// cannot carry that distinction on Windows: syscall.ENOTDIR is
+// ERROR_PATH_NOT_FOUND there, and Errno.Is accepts ERROR_PATH_NOT_FOUND as
+// os.ErrNotExist, so a path below a non-directory reads as absent rather than
+// as unreadable.
 func adrFilePaths(root string) ([]string, error) {
 	dir := filepath.Join(root, "docs", "adr")
-	info, err := os.Stat(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+	blocked, err := firstNonDirectoryComponent(dir)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", relPath(root, dir), err)
 	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("reading %s: not a directory", relPath(root, dir))
+	if blocked != "" {
+		return nil, fmt.Errorf("reading %s: not a directory", relPath(root, blocked))
 	}
 	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", relPath(root, dir), err)
 	}
