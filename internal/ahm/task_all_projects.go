@@ -199,7 +199,18 @@ func enumerateStoreProjectSelections() ([]storeProjectSelection, int, []string, 
 	projectsDir := filepath.Join(root, storeProjectsDirName)
 	var warnings []string
 	dirEntries, err := os.ReadDir(projectsDir)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) {
+		// On Windows a regular file at projectsDir also reads as
+		// os.ErrNotExist. Stat distinguishes a genuinely absent directory,
+		// which is valid for a new store, from a path that is not a directory.
+		if info, statErr := os.Stat(projectsDir); statErr == nil {
+			if !info.IsDir() {
+				warnings = append(warnings, fmt.Sprintf("cannot read store projects directory %s: not a directory", abbreviateHome(projectsDir)))
+			}
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			warnings = append(warnings, fmt.Sprintf("cannot read store projects directory %s: %v", abbreviateHome(projectsDir), statErr))
+		}
+	} else if err != nil {
 		// The directory scan only detects orphaned store directories. The
 		// registry is the authority for the view, so an unreadable projects
 		// directory is a warning, not a reason to hide every registered store.
