@@ -105,6 +105,12 @@ Examples:
 		Short: "List task labels",
 		Long: `List labels used by parsed task files with counts.
 
+Without .ahm/labels.json, each row carries only the label and its counts. With
+a catalog, every defined label appears (with zero counts when unused) and each
+row adds defined and description fields. A used label missing from the catalog
+reports defined=false; an absent description renders as "-" in text and as an
+empty string in JSON.
+
 Examples:
   ahm task labels
   ahm --json task labels`,

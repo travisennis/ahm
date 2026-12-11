@@ -348,11 +348,13 @@ func (a *app) taskSearch(query string, statuses []string, labels []string, prior
 }
 
 type taskLabelSummary struct {
-	Label  string `json:"label"`
-	Total  int    `json:"total"`
-	Active int    `json:"active"`
-	Open   int    `json:"open"`
-	Ready  int    `json:"ready"`
+	Label       string  `json:"label"`
+	Total       int     `json:"total"`
+	Active      int     `json:"active"`
+	Open        int     `json:"open"`
+	Ready       int     `json:"ready"`
+	Description *string `json:"description,omitempty"`
+	Defined     *bool   `json:"defined,omitempty"`
 }
 
 func (a *app) taskLabels() error {
@@ -361,12 +363,31 @@ func (a *app) taskLabels() error {
 	if err != nil {
 		a.addWarning("some task files could not be parsed and were skipped")
 	}
-	summaries := summarizeTaskLabels(tasks)
+	var catalog *labelCatalog
+	paths := a.workflowPaths()
+	if !paths.isRecordsOnly() {
+		cat, present, err := readLabelCatalog(paths)
+		if err != nil {
+			return err
+		}
+		if present {
+			catalog = &cat
+		}
+	}
+	summaries := summarizeTaskLabels(tasks, catalog)
 	if a.opts.json {
 		return a.emit(summaries)
 	}
 	for _, summary := range summaries {
-		fmt.Fprintf(a.out, "%s total=%d active=%d open=%d ready=%d\n", summary.Label, summary.Total, summary.Active, summary.Open, summary.Ready)
+		fmt.Fprintf(a.out, "%s total=%d active=%d open=%d ready=%d", summary.Label, summary.Total, summary.Active, summary.Open, summary.Ready)
+		if summary.Defined != nil {
+			description := "-"
+			if summary.Description != nil && *summary.Description != "" {
+				description = fmt.Sprintf("%q", *summary.Description)
+			}
+			fmt.Fprintf(a.out, " defined=%t description=%s", *summary.Defined, description)
+		}
+		fmt.Fprintln(a.out)
 	}
 	return nil
 }
@@ -621,7 +642,7 @@ func taskLabelSet(task Task) map[string]bool {
 	return labels
 }
 
-func summarizeTaskLabels(tasks []Task) []taskLabelSummary {
+func summarizeTaskLabels(tasks []Task, catalog *labelCatalog) []taskLabelSummary {
 	ready := map[string]bool{}
 	for _, task := range filterTasks(tasks, "ready") {
 		ready[task.ID] = true
@@ -644,6 +665,23 @@ func summarizeTaskLabels(tasks []Task) []taskLabelSummary {
 			if ready[task.ID] {
 				summary.Ready++
 			}
+		}
+	}
+	if catalog != nil {
+		definitions := make(map[string]string, len(catalog.Labels))
+		for _, definition := range catalog.Labels {
+			definitions[definition.Name] = definition.Description
+			if byLabel[definition.Name] == nil {
+				byLabel[definition.Name] = &taskLabelSummary{Label: definition.Name}
+			}
+		}
+		for label, summary := range byLabel {
+			description, defined := definitions[label]
+			if !defined {
+				description = ""
+			}
+			summary.Description = &description
+			summary.Defined = &defined
 		}
 	}
 	labels := make([]string, 0, len(byLabel))

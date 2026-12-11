@@ -276,6 +276,81 @@ func TestTaskEditAddLabelAllowedWhenVocabularyIsEmpty(t *testing.T) {
 	assertFileContainsAll(t, path, "area:docs")
 }
 
+func TestTaskEditAddLabelAcceptsDefinedUnusedCatalogLabel(t *testing.T) {
+	root := projectRoot(t)
+	path := writeEditableTask(t, root, "270", "Target", "", "## Summary\n\nTODO.\n")
+	writeFile(t, filepath.Join(root, labelCatalogRelPath), `{
+  "version": 1,
+  "labels": [{"name": "area:docs", "description": "Documentation."}]
+}
+`)
+
+	_, stderr, code := runTaskEdit(t, root, "270", "--add-label", "area:docs")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q, want 0", code, stderr)
+	}
+	assertFileContainsAll(t, path, "area:docs")
+}
+
+func TestTaskEditAddLabelAcceptsUsedUndefinedCatalogLabel(t *testing.T) {
+	root := projectRoot(t)
+	writeVocabularyTask(t, root, "completed", "900", "area:legacy")
+	path := writeEditableTask(t, root, "270", "Target", "", "## Summary\n\nTODO.\n")
+	writeFile(t, filepath.Join(root, labelCatalogRelPath), `{"version":1,"labels":[{"name":"area:docs"}]}`+"\n")
+
+	_, stderr, code := runTaskEdit(t, root, "270", "--add-label", "area:legacy")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr = %q, want 0", code, stderr)
+	}
+	assertFileContainsAll(t, path, "area:legacy")
+}
+
+func TestTaskEditEmptyCatalogRejectsLabelOverLabelFreeCorpus(t *testing.T) {
+	root := projectRoot(t)
+	path := writeEditableTask(t, root, "270", "Unlabelled", "", "## Summary\n\nTODO.\n")
+	content := mustRead(t, path)
+	content = strings.Replace(content, "labels: type:task, area:cli", "labels: -", 1)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, labelCatalogRelPath), `{"version":1,"labels":[]}`+"\n")
+
+	_, stderr, code := runTaskEdit(t, root, "270", "--add-label", "area:docs")
+	if code != 2 {
+		t.Fatalf("exit code = %d, stderr = %q, want 2", code, stderr)
+	}
+	assertContainsAll(t, stderr, "area:docs", ".ahm/labels.json", "task create --labels")
+}
+
+func TestTaskEditMalformedCatalogRejectsAddition(t *testing.T) {
+	root := projectRoot(t)
+	path := writeEditableTask(t, root, "270", "Target", "", "## Summary\n\nTODO.\n")
+	before := mustRead(t, path)
+	writeFile(t, filepath.Join(root, labelCatalogRelPath), "{")
+
+	_, stderr, code := runTaskEdit(t, root, "270", "--add-label", "area:docs")
+	if code != 1 {
+		t.Fatalf("exit code = %d, stderr = %q, want 1", code, stderr)
+	}
+	assertContainsAll(t, stderr, ".ahm/labels.json")
+	if after := mustRead(t, path); after != before {
+		t.Errorf("record changed despite a malformed catalog:\nbefore: %s\nafter: %s", before, after)
+	}
+}
+
+func TestTaskEditWithoutLabelChangeReportsCatalogWarning(t *testing.T) {
+	root := projectRoot(t)
+	path := writeEditableTask(t, root, "270", "Target", "", "## Summary\n\nTODO.\n")
+	writeFile(t, filepath.Join(root, labelCatalogRelPath), "{")
+
+	stdout, stderr, code := runTaskEdit(t, root, "270", "--title", "Renamed")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stdout = %q, stderr = %q, want 0", code, stdout, stderr)
+	}
+	assertFileContainsAll(t, path, "title: Renamed")
+	assertContainsAll(t, stderr, "label catalog is malformed", ".ahm/labels.json")
+}
+
 func TestTaskEditAddLabelAcceptsLabelIntroducedByCreate(t *testing.T) {
 	root := projectRoot(t)
 	writeEditableTask(t, root, "270", "Target", "", "## Summary\n\nTODO.\n")

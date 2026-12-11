@@ -39,6 +39,7 @@ func validateWorkflowScopedForPathsWithCache(root string, scopes []string, paths
 		validateBlockedReason(paths, tasks, &report)
 		validateTrackingChildrenComplete(paths, tasks, &report)
 		validateTaskBuckets(paths, tasks, &report)
+		validateLabelCatalogRecords(paths, tasks, &report)
 		// A records-only layout has no checkout, so ADR and generated-index checks
 		// that read the project are skipped; the task records and their indexes are
 		// still validated.
@@ -78,6 +79,7 @@ func validateWorkflowStateForPaths(root string, paths workflowPaths, tasks []Tas
 	validateBlockedReason(paths, tasks, &report)
 	validateTrackingChildrenComplete(paths, tasks, &report)
 	validateTaskBuckets(paths, tasks, &report)
+	validateLabelCatalogRecords(paths, tasks, &report)
 	if !paths.isRecordsOnly() {
 		validateADRs(root, &report)
 	}

@@ -86,17 +86,20 @@ used and the home-mode behavior is understood.
 already used by a task. It continues to reject a label that is neither, which
 preserves the existing typo guard. `task remove-label` remains unvalidated
 because removing an absent label is an idempotent no-op. `task create` does not
-read the catalog: an advisory catalog must not block the command that creates
-work, and malformed catalog data is reported by `doctor` and by the commands
-that use it.
+consult the catalog to decide whether a label is valid: an advisory catalog
+must not block the command that creates work. After any successful mutation,
+the shared workflow validation reads the catalog and can report the same
+error- and warning-tier findings as `doctor`; those findings are emitted as
+warnings and do not change the mutation's result or exit code.
 
-Commands that read the catalog fail closed on malformed JSON. `task labels`,
-`label init`, `label rename`, and a `task edit --add-label` that needs the
-defined vocabulary report the malformed catalog instead of silently falling
-back to the derived vocabulary. `task edit` operations that do not add a label
-do not read the catalog. Under `--project`, which selects task records without
-a checkout, no catalog is read and the existing records-only behavior is
-unchanged.
+Commands that read the catalog for their own decision fail closed on malformed
+JSON. `task labels`, `label init`, `label rename`, and a `task edit --add-label`
+that needs the defined vocabulary report the malformed catalog instead of
+silently falling back to the derived vocabulary. `task edit` operations that do
+not add a label do not consult the catalog for the edit; their post-mutation
+validation can still report catalog findings. Under `--project`, which selects
+task records without a checkout, no catalog is read and the existing
+records-only behavior is unchanged.
 
 ### Location and ownership
 
@@ -187,10 +190,13 @@ findings. A repository with no catalog adds none of them.
   and the catalog, and points at `ahm label init`. It exits 0.
 - `label_catalog_malformed` is an error for an unreadable file, invalid JSON,
   unknown fields, duplicate names, invalid names or descriptions, or an
-  unsupported version. It exits 1.
+  unsupported version. `status` and `doctor` exit 1. `prime` includes it at
+  error severity without changing its exit code, and a successful mutation
+  surfaces it as a warning without changing its result.
 - `label_description_missing` is one info-tier finding when defined labels lack
-  descriptions. It exits 0. The info tier already exists in the validation
-  report and becomes used for the first time here.
+  descriptions. It does not fail `status` or `doctor`, and `prime` and
+  post-mutation reporting omit info-tier findings. The info tier already exists
+  in the validation report and becomes used for the first time here.
 
 Defined-but-unused labels produce no validation finding; they are visible in
 `task labels`. `task list`, `task ready`, and `task search` do not validate

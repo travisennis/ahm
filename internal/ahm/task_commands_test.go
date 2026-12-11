@@ -1,6 +1,7 @@
 package ahm
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1859,6 +1860,148 @@ func TestTaskLabelsListsCounts(t *testing.T) {
 	)
 	if strings.Index(stdout, "area:cli") > strings.Index(stdout, "type:bug") {
 		t.Errorf("labels are not sorted:\n%s", stdout)
+	}
+}
+
+func TestTaskLabelsWithoutCatalogPreservesOutput(t *testing.T) {
+	root := projectRoot(t)
+	writeTaskFileWithBody(t, filepath.Join(root, ".ahm", "tasks", "active", "001.md"), "001", "Ready", "Pending", "P2", "area:cli", "## Summary\n\nTODO.\n")
+
+	stdout, stderr, code := runCLI(t, "--root", root, "task", "labels")
+	if code != 0 {
+		t.Fatalf("labels exit code = %d, stderr = %s", code, stderr)
+	}
+	if want := "area:cli total=1 active=1 open=0 ready=1\n"; stdout != want {
+		t.Errorf("text output = %q, want %q", stdout, want)
+	}
+
+	stdout, stderr, code = runCLI(t, "--root", root, "--json", "task", "labels")
+	if code != 0 {
+		t.Fatalf("labels --json exit code = %d, stderr = %s", code, stderr)
+	}
+	want := `[
+  {
+    "label": "area:cli",
+    "total": 1,
+    "active": 1,
+    "open": 0,
+    "ready": 1
+  }
+]
+`
+	if stdout != want {
+		t.Errorf("JSON output changed without a catalog:\n got: %s\nwant: %s", stdout, want)
+	}
+}
+
+func TestTaskLabelsCatalogRows(t *testing.T) {
+	root := projectRoot(t)
+	writeTaskFileWithBody(t, filepath.Join(root, ".ahm", "tasks", "active", "001.md"), "001", "Ready", "Pending", "P2", "area:cli, type:feature", "## Summary\n\nTODO.\n")
+	writeTaskFileWithBody(t, filepath.Join(root, ".ahm", "tasks", "active", "002.md"), "002", "Triage", "Open", "P2", "area:cli, area:unlisted", "## Summary\n\nTODO.\n")
+	writeTaskFileWithBody(t, filepath.Join(root, ".ahm", "tasks", "completed", "003.md"), "003", "Done", "Completed", "P2", "type:feature", "## Summary\n\nTODO.\n")
+	writeFile(t, filepath.Join(root, labelCatalogRelPath), `{
+  "version": 1,
+  "labels": [
+    {"name": "area:cli", "description": "Command-line interface."},
+    {"name": "area:docs", "description": ""},
+    {"name": "type:feature", "description": "New behavior."}
+  ]
+}
+`)
+
+	stdout, stderr, code := runCLI(t, "--root", root, "task", "labels")
+	if code != 0 {
+		t.Fatalf("labels exit code = %d, stderr = %s", code, stderr)
+	}
+	for _, want := range []string{
+		`area:cli total=2 active=2 open=1 ready=1 defined=true description="Command-line interface."`,
+		"area:docs total=0 active=0 open=0 ready=0 defined=true description=-",
+		"area:unlisted total=1 active=1 open=1 ready=0 defined=false description=-",
+		`type:feature total=2 active=1 open=0 ready=1 defined=true description="New behavior."`,
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("text output missing %q:\n%s", want, stdout)
+		}
+	}
+
+	stdout, stderr, code = runCLI(t, "--root", root, "--json", "task", "labels")
+	if code != 0 {
+		t.Fatalf("labels --json exit code = %d, stderr = %s", code, stderr)
+	}
+	var rows []taskLabelSummary
+	if err := json.Unmarshal([]byte(stdout), &rows); err != nil {
+		t.Fatalf("labels JSON: %v\n%s", err, stdout)
+	}
+	if len(rows) != 4 {
+		t.Fatalf("rows = %d, want 4:\n%s", len(rows), stdout)
+	}
+	labels := []string{rows[0].Label, rows[1].Label, rows[2].Label, rows[3].Label}
+	if want := []string{"area:cli", "area:docs", "area:unlisted", "type:feature"}; strings.Join(labels, ",") != strings.Join(want, ",") {
+		t.Errorf("label order = %v, want %v", labels, want)
+	}
+	if rows[1].Label != "area:docs" || rows[1].Total != 0 || rows[1].Defined == nil || !*rows[1].Defined {
+		t.Errorf("defined-unused row = %#v, want defined area:docs with zero counts", rows[1])
+	}
+	if rows[1].Description == nil || *rows[1].Description != "" {
+		t.Errorf("defined-unused description = %v, want an emitted empty string", rows[1].Description)
+	}
+	if rows[2].Label != "area:unlisted" || rows[2].Defined == nil || *rows[2].Defined {
+		t.Errorf("used-undefined row = %#v, want defined=false", rows[2])
+	}
+	if rows[2].Description == nil || *rows[2].Description != "" {
+		t.Errorf("used-undefined description = %v, want an emitted empty string", rows[2].Description)
+	}
+}
+
+func TestTaskLabelsRejectsMalformedCatalog(t *testing.T) {
+	root := projectRoot(t)
+	writeTaskFileWithBody(t, filepath.Join(root, ".ahm", "tasks", "active", "001.md"), "001", "Ready", "Pending", "P2", "area:cli", "## Summary\n\nTODO.\n")
+	writeFile(t, filepath.Join(root, labelCatalogRelPath), "{")
+
+	stdout, stderr, code := runCLI(t, "--root", root, "task", "labels")
+	if code != 1 {
+		t.Fatalf("exit code = %d, want 1; stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	assertContainsAll(t, stderr, ".ahm/labels.json")
+}
+
+func TestLabelCatalogIgnoredInRecordsOnlyLayout(t *testing.T) {
+	root := projectRoot(t)
+	writeFile(t, filepath.Join(root, labelCatalogRelPath), "{")
+	selection := workflowPathsForSelection(root, testStorePaths(t))
+	writeFile(t, selection.taskFile("active", "001"), `---
+id: 001
+title: Ready
+status: Pending
+priority: P2
+effort: S
+labels: type:task
+exec_plan: -
+depends_on: -
+---
+# Ready
+
+## Summary
+
+TODO.
+`)
+
+	var out strings.Builder
+	a := app{opts: options{root: root}, out: &out, paths: &selection}
+	if err := a.taskLabels(); err != nil {
+		t.Fatalf("task labels with --project: %v", err)
+	}
+	if want := "type:task total=1 active=1 open=0 ready=1\n"; out.String() != want {
+		t.Errorf("records-only output = %q, want %q", out.String(), want)
+	}
+
+	edit := app{opts: options{root: root}, out: &out, paths: &selection}
+	err := edit.validateTaskEditAddedLabels([]string{"area:docs"})
+	if err == nil {
+		t.Fatal("task edit accepted an unknown label in a records-only layout")
+	}
+	if strings.Contains(err.Error(), "labels.json") || !strings.Contains(err.Error(), "not in use by any task") {
+		t.Errorf("records-only edit error = %q, want the no-catalog vocabulary error", err)
 	}
 }
 

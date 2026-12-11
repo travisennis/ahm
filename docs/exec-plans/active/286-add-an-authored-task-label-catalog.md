@@ -23,9 +23,9 @@ The decision of record is `docs/adr/036-add-an-authored-task-label-catalog.md`. 
 - [x] (2026-12-11) Draft and accept ADR 036 with the source-of-truth, format, advisory, home-mode, command, and validation decisions.
 - [x] (2026-12-11) Write this ExecPlan and leave task 286 ready for implementation.
 - [x] (2026-12-11) Add the catalog model, strict decoder, validator, path accessor, and atomic writer.
-- [ ] Extend the `task labels` read surface with catalog descriptions, defined-unused rows, and used-undefined marks while preserving the no-catalog output.
-- [ ] Add the catalog validation findings and the info-tier reporting path.
-- [ ] Teach `task edit --add-label` to accept catalog-defined labels without changing `task create`.
+- [x] (2026-12-11) Extend the `task labels` read surface with catalog descriptions, defined-unused rows, and used-undefined marks while preserving the no-catalog output.
+- [x] (2026-12-11) Add the catalog validation findings and the info-tier reporting path.
+- [x] (2026-12-11) Teach `task edit --add-label` to accept catalog-defined labels without changing `task create`.
 - [ ] Add `ahm label init` with dry-run, structured output, merge semantics, and no task writes.
 - [ ] Add `ahm label rename` with dry-run, all-bucket rewrites, catalog update, index regeneration, and retry behavior.
 - [ ] Wire the `label` command group and update the CLI inventories in the same change.
@@ -105,9 +105,15 @@ The decision of record is `docs/adr/036-add-an-authored-task-label-catalog.md`. 
   Rationale: output shapes are a compatibility surface. Pointer fields with `omitempty` let the same summary type emit the old JSON without `description` or `defined` when no catalog is present, while emitting `defined: false` and an empty description in catalog mode.
   Date/Author: 2026-12-11, Travis Ennis.
 
-- Decision: Keep `task create` catalog-independent; read the catalog only when `task edit --add-label` needs the defined vocabulary.
-  Rationale: the catalog is advisory, and a malformed project documentation file must not stop task creation. An edit that needs to distinguish a defined label from a typo does need to fail closed.
+- Decision: Keep `task create` catalog-independent and read the catalog for `task edit --add-label` only when the add needs the defined vocabulary.
+  Rationale: the catalog is advisory, and a malformed project documentation file must not stop task creation. An edit that needs to distinguish a defined label from a typo does need to fail closed. Shared post-mutation validation reads the catalog separately and may report findings without changing either command's result.
   Date/Author: 2026-12-11, Travis Ennis.
+
+- Observation: the M2 review found a wording conflict between the ADR's "`task create` does not read the catalog" guarantee and the planned post-mutation validation call. The implemented contract follows the M2 plan: `task create` does not use the catalog to accept or reject labels, but the shared post-write validation may still report catalog findings as warnings. ADR 036 now distinguishes a command's catalog decision from post-mutation reporting.
+  Evidence: a label-free `task edit` or `task create` with a malformed catalog exits 0 and prints a `label_catalog_malformed` warning from `emitPostMutationFindings`.
+  Consequence: tests pin the warning on those commands, and the catalog still cannot block task creation.
+
+- Revision: M2 tests assert the full sorted `task labels` row order and cover the malformed-catalog tier in reused mutation-state validation.
 
 - Decision: `label init` skips a used label that cannot satisfy the catalog name grammar, with a warning and no record rewrite.
   Rationale: historical labels are free-form and an advisory catalog must not make bootstrap fail on data it did not author. The skipped label remains used-but-undefined and `doctor` reports it, which points the operator at the record that needs cleanup.
@@ -165,7 +171,7 @@ Add `validateLabelCatalogRecords(paths workflowPaths, tasks []Task, report *vali
 
 Call `validateLabelCatalogRecords` from both `validateWorkflowScopedForPathsWithCache` and `validateWorkflowStateForPaths` when the workflow scope is being checked and the layout is not records-only. Do not run it for the `links` scope. The mutation path should see the same findings as `doctor` after a write.
 
-In `internal/ahm/task_edit.go`, update `validateTaskEditAddedLabels` to read the catalog when `add` is non-empty and the layout is not records-only. If the catalog is absent, keep today's rule exactly: a label is accepted when some record uses it, and an empty corpus accepts anything. If the catalog exists, the accepted vocabulary is every catalog definition plus every label used by a record. Reject any other label with a usage error that names the label, the catalog, and the `task create --labels` escape hatch. When a catalog exists, the existing `len(vocabulary) == 0` early return must not apply: an empty catalog over a label-free corpus rejects any label not defined in it. Only the no-catalog path keeps today's accept-anything rule for an empty corpus. A malformed catalog is an error, not a fallback. The method must keep its current message when no catalog exists. `task create` remains unchanged and does not read the catalog.
+In `internal/ahm/task_edit.go`, update `validateTaskEditAddedLabels` to read the catalog when `add` is non-empty and the layout is not records-only. If the catalog is absent, keep today's rule exactly: a label is accepted when some record uses it, and an empty corpus accepts anything. If the catalog exists, the accepted vocabulary is every catalog definition plus every label used by a record. Reject any other label with a usage error that names the label, the catalog, and the `task create --labels` escape hatch. When a catalog exists, the existing `len(vocabulary) == 0` early return must not apply: an empty catalog over a label-free corpus rejects any label not defined in it. Only the no-catalog path keeps today's accept-anything rule for an empty corpus. A malformed catalog is an error, not a fallback. The method must keep its current message when no catalog exists. `task create` remains unchanged and does not consult the catalog to validate its labels. Because shared post-mutation validation runs after every successful write, it can still report catalog warnings or errors without changing the mutation's result or exit code.
 
 Update the static help text in `task edit` where it says a label must already be in use; say "in use or defined in `.ahm/labels.json`". The help text cannot vary by whether a catalog exists. Keep the `--force` behavior: it does not override the label check, and the check still runs in dry-run mode.
 
@@ -401,6 +407,8 @@ The new production code lives in `internal/ahm/label_catalog.go` and `internal/a
 Reused functions and types include `withWorkflowRecordLock`, `getTasks`, `taskLabelSet`, `parseList`, `formatList`, `renderTask`, `writeOwned`, `writeIndexes`, `displayPath`, `detectRootForCheckout`, and the shared emitter. No new dependency, external command, network call, or Git ref operation is required.
 
 ## Revision Notes
+
+- 2026-12-11: M2 complete. `task labels` keeps the no-catalog text and JSON output byte-identical, adds defined-unused and used-undefined rows plus `description`/`defined` when a catalog is present, and fails closed on a malformed catalog. Workflow validation now reports `task_label_unknown`, `label_catalog_malformed`, and `label_description_missing` through both the disk-reading and reused mutation paths; `status`, `doctor`, and `prime` pick up the same findings. `task edit --add-label` accepts catalog definitions without changing the no-catalog rule or `task create`. Focused tests cover exact compatibility output, catalog rows, malformed catalogs, empty catalogs, records-only and links-scope skipping, mutation-state reuse, and status/doctor/prime tiers.
 
 - 2026-12-11: M1 review clarification. Catalog names must round-trip through `parseList`; leading or trailing brackets are invalid. The decoder now rejects non-object documents before schema validation, `task import` shares the default-label source, and `label init` will skip unrepresentable historical labels with a warning rather than blocking bootstrap.
 

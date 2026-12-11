@@ -138,11 +138,11 @@ func (a *app) taskEditCommand() *cobra.Command {
 
 Flags replace a field when supplied and leave it alone when omitted. --add-label
 and --remove-label adjust the label set without clobbering it. --add-label
-accepts only labels already in use somewhere in the records, which is the
-vocabulary "ahm task labels" reports; introduce a new label through
-"task create --labels". Status and dependencies belong to task
-accept|start|complete|cancel|reopen and task dep add|remove, and this command
-refuses to write them.
+accepts labels already in use somewhere in the records or defined in
+.ahm/labels.json, which is the vocabulary "ahm task labels" reports; without a
+catalog, introduce a new label through "task create --labels". Status and
+dependencies belong to task accept|start|complete|cancel|reopen and task dep
+add|remove, and this command refuses to write them.
 
 The ## Comments and ## Cancellation Reason sections are owned by task comment
 and task cancel. Use --section to rewrite any other section; a whole-body
@@ -175,7 +175,7 @@ Examples:
 	cmd.Flags().StringVarP(&args.title, "title", "t", "", "Replace the task title")
 	cmd.Flags().StringVarP(&args.priority, "priority", "p", "", "Replace the task priority")
 	cmd.Flags().StringVar(&args.effort, "effort", "", "Replace the task effort")
-	cmd.Flags().StringArrayVar(&args.addLabelValues, "add-label", nil, "Label to add; must already be in use (see 'task labels'); comma-separated or repeatable")
+	cmd.Flags().StringArrayVar(&args.addLabelValues, "add-label", nil, "Label to add; must already be in use or defined in .ahm/labels.json (see 'task labels'); comma-separated or repeatable")
 	cmd.Flags().StringArrayVar(&args.removeLabelValues, "remove-label", nil, "Label to remove from the set; comma-separated or repeatable")
 	cmd.Flags().StringVar(&args.externalRef, "external-ref", "", "Replace the external reference; an empty value clears it")
 	cmd.Flags().StringVar(&args.parent, "parent", "", "Replace the parent task ID")
@@ -446,27 +446,40 @@ func validateTaskEditEnums(args taskEditArgs) error {
 	return nil
 }
 
-// validateTaskEditAddedLabels rejects an --add-label value the task corpus has
-// never used. The vocabulary is the label set `ahm task labels` reports: every
-// label carried by every parsed record. An agent that mistypes a label would
-// otherwise write a label no other task shares and only find out later; a
-// caller with a genuinely new label introduces it through `task create
-// --labels`, which is the only path that extends the vocabulary.
+// validateTaskEditAddedLabels rejects an --add-label value outside the known
+// vocabulary. Without a catalog, the vocabulary is every label carried by every
+// parsed record. With a catalog, it is every definition plus every label carried
+// by a record. Writes still remain advisory: a defined-but-unused label is valid,
+// and a used-but-undefined label remains valid because historical records may
+// come from another branch of a shared store. A malformed catalog is an error
+// rather than a fallback to the derived vocabulary.
 //
 // `--remove-label` is deliberately not validated. Removing a label the record
 // does not carry is already a no-op, so there is no misspelling to catch, and
 // rejecting an unknown removal would turn an idempotent cleanup into an error.
 //
-// A corpus that carries no labels at all has an empty vocabulary, so there is
-// nothing to check an addition against and the label is accepted; a default
-// `task create` writes `type:task, area:unknown`, so this is rare.
+// Without a catalog, a corpus that carries no labels at all accepts anything:
+// there is no vocabulary to check an addition against. That compatibility rule
+// does not apply when a catalog exists, because an empty catalog is an authored
+// vocabulary with nothing in it.
 func (a *app) validateTaskEditAddedLabels(add []string) error {
 	if len(add) == 0 {
 		return nil
 	}
+	paths := a.workflowPaths()
+	var catalog *labelCatalog
+	if !paths.isRecordsOnly() {
+		cat, present, err := readLabelCatalog(paths)
+		if err != nil {
+			return err
+		}
+		if present {
+			catalog = &cat
+		}
+	}
 	tasks, err := a.getTasks()
 	if err != nil && len(tasks) == 0 {
-		// The corpus could not be read at all, so there is no vocabulary to
+		// The corpus could not be read at all, so there is no usage vocabulary to
 		// check against; fail closed rather than accept an arbitrary label.
 		return err
 	}
@@ -479,15 +492,25 @@ func (a *app) validateTaskEditAddedLabels(add []string) error {
 			vocabulary[label] = true
 		}
 	}
-	if len(vocabulary) == 0 {
+	if catalog != nil {
+		for _, definition := range catalog.Labels {
+			vocabulary[definition.Name] = true
+		}
+	} else if len(vocabulary) == 0 {
 		return nil
 	}
 	for _, label := range add {
-		if !vocabulary[label] {
-			return usageError(fmt.Sprintf(
-				"task edit --add-label %q: label is not in use by any task; run `ahm task labels` to see the vocabulary, or introduce it with `task create --labels`",
-				label))
+		if vocabulary[label] {
+			continue
 		}
+		if catalog != nil {
+			return usageError(fmt.Sprintf(
+				"task edit --add-label %q: label is not defined in %s or in use by any task; run `ahm task labels` to see the vocabulary, or introduce it with `task create --labels`",
+				label, paths.displayPath(paths.labelCatalogPath())))
+		}
+		return usageError(fmt.Sprintf(
+			"task edit --add-label %q: label is not in use by any task; run `ahm task labels` to see the vocabulary, or introduce it with `task create --labels`",
+			label))
 	}
 	return nil
 }
