@@ -28,7 +28,7 @@ Examples:
 	createArgs := taskCreateArgs{
 		priority: "P2",
 		effort:   "S",
-		labels:   "type:task, area:unknown",
+		labels:   strings.Join(defaultTaskLabels, ", "),
 		status:   "Open",
 	}
 	create := &cobra.Command{

@@ -532,6 +532,23 @@ func TestTaskCreateRejectsWhitespace(t *testing.T) {
 	}
 }
 
+func TestTaskCreateDefaultsToDefaultTaskLabels(t *testing.T) {
+	root := projectRoot(t)
+	stdout, stderr, code := runCLI(t, "--root", root, "init")
+	if code != 0 {
+		t.Fatalf("init exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+	}
+
+	stdout, stderr, code = runCLI(t, "--root", root, "task", "create", "Default Labels")
+	if code != 0 {
+		t.Fatalf("create exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+	}
+	content := mustRead(t, filepath.Join(root, ".ahm", "tasks", "active", "001.md"))
+	if !strings.Contains(content, "labels: type:task, area:unknown\n") {
+		t.Errorf("task create did not use the default labels:\n%s", content)
+	}
+}
+
 func TestTaskCreateCanonicalizesEmptyLabels(t *testing.T) {
 	root := projectRoot(t)
 	stdout, stderr, code := runCLI(t, "--root", root, "init")

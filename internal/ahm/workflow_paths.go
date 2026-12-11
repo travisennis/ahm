@@ -114,6 +114,12 @@ func (p workflowPaths) configPath() string {
 	return filepath.Join(p.projectRoot, filepath.FromSlash(configMetadataRelPath))
 }
 
+// labelCatalogPath is the committed label catalog in the project. It does not
+// follow the records into the home store.
+func (p workflowPaths) labelCatalogPath() string {
+	return filepath.Join(p.projectRoot, filepath.FromSlash(labelCatalogRelPath))
+}
+
 // adrDir is the committed docs/adr directory, which always lives in the
 // project.
 func (p workflowPaths) adrDir() string {

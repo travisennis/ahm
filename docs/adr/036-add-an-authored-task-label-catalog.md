@@ -134,7 +134,9 @@ fields, duplicate names, invalid names, an unsupported version, a non-object
 payload, or a value that is not a string are errors. Names are exact and
 case-sensitive. A valid name is a non-empty label value representable in the
 task front-matter list: no leading or trailing whitespace, no comma, no CR or
-LF, and not the `-` or `[]` empty-list sentinel. Internal spaces are allowed.
+LF, and not the `-` or `[]` empty-list sentinel. It must round-trip unchanged
+through the task label parser, so it cannot begin or end with `[` or `]`.
+Internal spaces are allowed.
 Descriptions are optional single-line strings; they cannot contain CR or LF.
 There is no color field and no YAML form.
 
@@ -151,7 +153,10 @@ absent and merges when it is present. It adds every label used by any task in
 the resolved records root, including active, completed, and cancelled buckets,
 plus the two default labels written by `task create` (`type:task` and
 `area:unknown`), so a fresh catalog covers the default creation path even
-before any task exists. It preserves existing definitions and descriptions,
+before any task exists. A used label that cannot satisfy the catalog name
+grammar is skipped with a warning naming the label and its record count; task
+records are never rewritten, and the label remains visible as used-but-undefined.
+It preserves existing definitions and descriptions,
 never removes a defined-but-unused label, never changes a task record, and is
 idempotent. It supports `--dry-run`, `--json`, and `--plain`, refuses
 `--project`, and writes the project catalog atomically.

@@ -22,7 +22,7 @@ The decision of record is `docs/adr/036-add-an-authored-task-label-catalog.md`. 
 - [x] (2026-12-11) Review task 286, the existing label behavior, and the relevant storage and validation boundaries.
 - [x] (2026-12-11) Draft and accept ADR 036 with the source-of-truth, format, advisory, home-mode, command, and validation decisions.
 - [x] (2026-12-11) Write this ExecPlan and leave task 286 ready for implementation.
-- [ ] Add the catalog model, strict decoder, validator, path accessor, and atomic writer.
+- [x] (2026-12-11) Add the catalog model, strict decoder, validator, path accessor, and atomic writer.
 - [ ] Extend the `task labels` read surface with catalog descriptions, defined-unused rows, and used-undefined marks while preserving the no-catalog output.
 - [ ] Add the catalog validation findings and the info-tier reporting path.
 - [ ] Teach `task edit --add-label` to accept catalog-defined labels without changing `task create`.
@@ -34,6 +34,10 @@ The decision of record is `docs/adr/036-add-an-authored-task-label-catalog.md`. 
 - [ ] Run the review and preflight procedures, then `just ci`.
 
 ## Surprises & Discoveries
+
+- Observation: a catalog name must survive `parseList` unchanged. `parseList` trims `[]` from both ends of the whole labels field, so a name such as `[wip]` or `area:[cli]` is not representable even though it contains no comma or newline.
+  Evidence: `internal/ahm/tasks.go`, `parseList`; the M1 review found that the enumerated name rules alone admitted those names.
+  Consequence: catalog validation now parses the candidate name and requires exactly one resulting label equal to the original. ADR 036 records the round-trip rule.
 
 - Observation: `ahm task labels` currently returns a `[]taskLabelSummary` with exactly `label`, `total`, `active`, `open`, and `ready`, and its text output is pinned by `TestTaskLabelsListsCounts`.
   Evidence: `internal/ahm/task_list.go`, `taskLabelSummary`, `taskLabels`, and `summarizeTaskLabels`; `internal/ahm/task_commands_test.go`, `TestTaskLabelsListsCounts`.
@@ -105,6 +109,10 @@ The decision of record is `docs/adr/036-add-an-authored-task-label-catalog.md`. 
   Rationale: the catalog is advisory, and a malformed project documentation file must not stop task creation. An edit that needs to distinguish a defined label from a typo does need to fail closed.
   Date/Author: 2026-12-11, Travis Ennis.
 
+- Decision: `label init` skips a used label that cannot satisfy the catalog name grammar, with a warning and no record rewrite.
+  Rationale: historical labels are free-form and an advisory catalog must not make bootstrap fail on data it did not author. The skipped label remains used-but-undefined and `doctor` reports it, which points the operator at the record that needs cleanup.
+  Date/Author: 2026-12-11, Travis Ennis.
+
 - Decision: Add `validationReport.addInfo` and use it for one aggregate `label_description_missing` finding.
   Rationale: the info tier already exists in the output contract but is unused. Missing descriptions are a completion nudge, not a warning or an error.
   Date/Author: 2026-12-11, Travis Ennis.
@@ -137,13 +145,13 @@ Record mutations use `withWorkflowRecordLock` from `internal/ahm/lock.go`; `--dr
 
 Create `internal/ahm/label_catalog.go`. Define `const labelCatalogRelPath = ".ahm/labels.json"`, `defaultTaskLabels = []string{"type:task", "area:unknown"}`, `labelDefinition` with `name` and optional `description`, and `labelCatalog` with `version` and `labels`. Add `func (p workflowPaths) labelCatalogPath() string` in `internal/ahm/workflow_paths.go`, returning the project-root path from the constant.
 
-Implement `readLabelCatalog(paths workflowPaths) (labelCatalog, bool, error)`. Read through `os.ReadFile`; a missing file returns `(labelCatalog{}, false, nil)`. A present file returns the decoded catalog and `true`. Use a `json.Decoder` with `DisallowUnknownFields` and reject trailing non-whitespace. Validate the version, names, uniqueness, and descriptions in a separate `validateLabelCatalog` so the same rules cover `label init`, `label rename`, `task labels`, and validation. A valid name is non-empty, has no leading or trailing whitespace, no comma, no CR or LF, and is neither `-` nor `[]`. Internal spaces are allowed. A description is optional but must be single-line. An empty `labels` array is valid. A missing `version` or a version other than `1` is an error.
+Implement `readLabelCatalog(paths workflowPaths) (labelCatalog, bool, error)`. Read through `os.ReadFile`; a missing file returns `(labelCatalog{}, false, nil)`. A present file returns the decoded catalog and `true`. Use a `json.Decoder` with `DisallowUnknownFields` and reject trailing non-whitespace. Validate the version, names, uniqueness, and descriptions in a separate `validateLabelCatalog` so the same rules cover `label init`, `label rename`, `task labels`, and validation. A valid name is non-empty, has no leading or trailing whitespace, no comma, no CR or LF, and is neither `-` nor `[]`. It must also round-trip unchanged through the task label parser; because `parseList` strips `[` and `]` from the ends of the whole labels field, a name beginning or ending with a bracket is rejected. Internal spaces are allowed. A description is optional but must be single-line. An empty `labels` array is valid. A missing `version` or a version other than `1` is an error.
 
 Implement `writeLabelCatalog(paths workflowPaths, cat labelCatalog) error` by marshaling stable, indented JSON with a trailing newline and calling `writeOwned(paths, paths.labelCatalogPath(), data)`. Keep the caller's array order. For empty descriptions, omit the `description` key.
 
 Use the same file for the merge helper `mergeLabelCatalog(existing labelCatalog, required []string) (labelCatalog, []string, error)`. Start from the existing order, preserve every existing definition and description, validate each required name, and append missing names in sorted order. It returns the catalog and the added names for the report. It never removes an entry. `label init` passes the union of used labels and `defaultTaskLabels`; `label rename` uses its own definition-rewrite helper described below.
 
-Update the default label source in `task_commands.go` to derive the string from `defaultTaskLabels` rather than duplicating the literals. This is the only production behavior change in that file.
+Update the default label source in `task_commands.go` and the import default in `task_import.go` to derive the string from `defaultTaskLabels` rather than duplicating the literals. The create default is the only production behavior change in `task_commands.go`, and the import default stays behaviorally identical.
 
 ### Milestone 2: Read surface and validation
 
@@ -167,7 +175,7 @@ Create `internal/ahm/label_commands.go` with `func (a *app) labelCommand() *cobr
 
 Define a `labelInitReport` with the catalog path, a `dry_run` flag, a `created` flag, the sorted `added` names, and a `total` count. Its `RenderText` should print the path and whether it was created, updated, or unchanged; a dry run uses `would` wording. JSON and plain emit the same fields with `added` always as an array.
 
-`label init` runs under `withWorkflowRecordLock(!a.opts.dryRun, ...)`. Under the lock (or without a lock in dry-run), reload tasks with the existing task reader and fail if the records root cannot be read at all; a partial parse warning is allowed and should be reported as a warning. Build the required set from every parsed task's labels plus `defaultTaskLabels`. Read and validate the existing catalog if present. Merge, and if there are additions or the file does not exist, write through `writeLabelCatalog`; otherwise report unchanged and write nothing. Do not rewrite task records and do not regenerate indexes. A dry run computes the same merge and report with no write. If an existing catalog is malformed, return before writing.
+`label init` runs under `withWorkflowRecordLock(!a.opts.dryRun, ...)`. Under the lock (or without a lock in dry-run), reload tasks with the existing task reader and fail if the records root cannot be read at all; a partial parse warning is allowed and should be reported as a warning. Build the required set from every parsed task's labels plus `defaultTaskLabels`. Validate each used label with the catalog name rules; skip an unrepresentable used label with a warning that names the label and its record count, because historical records are advisory and must not block bootstrap. Read and validate the existing catalog if present. Merge, and if there are additions or the file does not exist, write through `writeLabelCatalog`; otherwise report unchanged and write nothing. Do not rewrite task records and do not regenerate indexes. A dry run computes the same merge and report with no write. If an existing catalog is malformed, return before writing.
 
 `label init` must work in both record layouts. In home mode it reads the shared store records but writes `.ahm/labels.json` in the project. It must not create a catalog in the home store and must not call `ahm init`.
 
@@ -195,7 +203,7 @@ Write focused tests alongside each milestone. The minimum matrix is:
 - `doctor` and `status`: `task_label_unknown` warning-tier, `label_catalog_malformed` error-tier with exit 1, `label_description_missing` info-tier with exit 0, no finding when the catalog is absent, and no catalog reading under `--project`.
 - `prime`: the same warning- and error-tier findings appear in its limited briefing; info-tier findings are not listed; a repository with no catalog is unchanged.
 - `task edit`: defined-but-unused label accepted, used-but-undefined label accepted, unknown label rejected, an empty catalog over a label-free corpus rejects an unknown label, malformed catalog rejected for an addition, removal still works without the catalog, and no-catalog behavior unchanged.
-- `label init`: seeds used labels and defaults, preserves existing definitions and descriptions, is idempotent, dry-run writes nothing, malformed catalog writes nothing, partial task parses warn, and the catalog stays in the project in home mode.
+- `label init`: seeds used labels and defaults, preserves existing definitions and descriptions, is idempotent, dry-run writes nothing, malformed catalog writes nothing, partial task parses warn, an unrepresentable used label is skipped with a warning, and the catalog stays in the project in home mode.
 - `label rename`: rewrites every bucket, preserves order, dedupes `new`, leaves unrelated records alone, updates timestamps and indexes, moves a description to a new definition, preserves an existing new description, renames a defined-unused label, refuses a used-but-undefined old label with `ahm label init` remediation, dry-run writes nothing, malformed catalog writes nothing, `--project` is refused, and a retry after the catalog write is a no-op that regenerates indexes.
 - `ahm init` leaves an existing catalog byte-identical and does not create one.
 - `task labels --project` and `task edit --project` ignore a project catalog.
@@ -393,6 +401,8 @@ The new production code lives in `internal/ahm/label_catalog.go` and `internal/a
 Reused functions and types include `withWorkflowRecordLock`, `getTasks`, `taskLabelSet`, `parseList`, `formatList`, `renderTask`, `writeOwned`, `writeIndexes`, `displayPath`, `detectRootForCheckout`, and the shared emitter. No new dependency, external command, network call, or Git ref operation is required.
 
 ## Revision Notes
+
+- 2026-12-11: M1 review clarification. Catalog names must round-trip through `parseList`; leading or trailing brackets are invalid. The decoder now rejects non-object documents before schema validation, `task import` shares the default-label source, and `label init` will skip unrepresentable historical labels with a warning rather than blocking bootstrap.
 
 - 2026-12-11: Revised after review. Clarified that `task labels` emits an empty description for used-but-undefined rows when a catalog exists, that an empty catalog still rejects unknown additions, that `prime` shows only warning- and error-tier findings, that the label reports always emit their boolean JSON fields, and that `label rename` requires a defined old label. Added deterministic `after-records` and `after-catalog` interruption hooks.
 

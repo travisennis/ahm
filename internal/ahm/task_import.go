@@ -261,7 +261,7 @@ func (a *app) planTaskImport(records []taskImportRecord, existing []Task) ([]Tas
 			record.Effort = "S"
 		}
 		if record.Labels == "" {
-			record.Labels = "type:task, area:unknown"
+			record.Labels = strings.Join(defaultTaskLabels, ", ")
 		}
 		if record.Created == "" {
 			record.Created = now
