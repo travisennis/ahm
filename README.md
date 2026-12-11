@@ -99,7 +99,7 @@ For the documentation map, see [`docs/README.md`](docs/README.md).
 For release publishing and installer details, see
 [`docs/release.md`](docs/release.md).
 
-Install Go 1.26.3 plus the local verification tools:
+Install Go 1.27.5 plus the local verification tools:
 
 ```bash
 just install-tools

@@ -2,7 +2,7 @@
 
 ## Local Setup
 
-Install Go 1.26.3 and the repository verification tools:
+Install Go 1.27.5 and the repository verification tools:
 
 ```bash
 just install-tools
