@@ -63,12 +63,16 @@ guarantees.
 The optional project-owned catalog at `.ahm/labels.json` documents the label
 vocabulary. `ahm label init` seeds it from current usage plus `type:task` and
 `area:unknown`, preserves existing definitions and descriptions, and never
-rewrites task records. With a catalog, `task labels` adds descriptions and
-defined-but-unused rows, `doctor` warns about used-but-undefined labels, and
-`task edit --add-label` accepts every defined label. A malformed catalog is a
-validation error. The catalog is advisory, checkout-scoped, refused by
-`--project`, and never moved into the home store. See the
-[commands reference](references/cli/commands.md#label-init).
+rewrites task records. `ahm label rename <old> <new>` retires a defined label
+across every task bucket, moves the old description to a new definition or
+keeps an existing new definition, removes the old entry, and regenerates
+indexes; its records-first/catalog-second order makes an interrupted run safe to
+repeat. With a catalog, `task labels` adds descriptions and defined-but-unused
+rows, `doctor` warns about used-but-undefined labels, and `task edit --add-label`
+accepts every defined label. A malformed catalog is a validation error. The
+catalog is advisory, checkout-scoped, refused by `--project`, and never moved
+into the home store. See the
+[commands reference](references/cli/commands.md#label).
 
 `task list`, `task ready`, `task blocked`, and `task search` share configurable
 deterministic ordering through `--sort` and `--reverse`; for `task search`,

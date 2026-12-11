@@ -27,10 +27,10 @@ The decision of record is `docs/adr/036-add-an-authored-task-label-catalog.md`. 
 - [x] (2026-12-11) Add the catalog validation findings and the info-tier reporting path.
 - [x] (2026-12-11) Teach `task edit --add-label` to accept catalog-defined labels without changing `task create`.
 - [x] (2026-12-11) Add `ahm label init` with dry-run, structured output, merge semantics, and no task writes.
-- [ ] Add `ahm label rename` with dry-run, all-bucket rewrites, catalog update, index regeneration, and retry behavior.
-- [x] (2026-12-11) Wire the `label` command group and update the CLI inventories for `label init`.
+- [x] (2026-12-11) Add `ahm label rename` with dry-run, all-bucket rewrites, catalog update, index regeneration, and retry behavior.
+- [x] (2026-12-11) Wire the `label` command group and update the CLI inventories for `label init` and `label rename`.
 - [x] (2026-12-11) Add focused label-init tests for seeding, merge preservation, idempotence, dry-run, structured output, malformed catalogs, partial parses, skipped names, unreadable records, home mode, and `--project` refusal.
-- [ ] Add focused label-rename tests for all-bucket rewrites, retry recovery, validation, and no-write behavior.
+- [x] (2026-12-11) Add focused label-rename tests for all-bucket rewrites, retry recovery, validation, and no-write behavior.
 - [ ] Update the workflow specification, CLI references, task workflow, upgrade guide, glossary, and architecture map.
 - [ ] Run the review and preflight procedures, then `just ci`.
 
@@ -76,6 +76,10 @@ The decision of record is `docs/adr/036-add-an-authored-task-label-catalog.md`. 
   Evidence: `internal/ahm/cli_doc_parity_test.go`; `docs/references/cli/commands.md`.
   Consequence: `label` is now in the top-level inventory and `label init` is in the checked `label-subcommands` inventory. Adding `label rename` must extend that block in the same change.
 
+- Observation: task enum parse errors embedded the raw source path, and `collectTasksForPathsDetailed` added the display path again. A home-mode rename refusal therefore leaked the store's absolute machine path.
+  Evidence: `validateTaskEnums`, `parseTaskFromData`, and the home-mode manual probe during the M4 review.
+  Consequence: `validateTaskEnums` now returns only the content error; the caller that read the record adds its display path once. This also removes the raw path from `doctor`/`index` parse messages.
+
 ## Decision Log
 
 - Decision: Make the catalog advisory in version one.
@@ -96,6 +100,10 @@ The decision of record is `docs/adr/036-add-an-authored-task-label-catalog.md`. 
 
 - Decision: `label rename` requires an existing catalog, rewrites records first, writes the catalog second, and regenerates indexes last. It has no aliases in version one.
   Rationale: records are the source of truth and remain resumable if the catalog write fails. Catalog-last means an interrupted run still has the old definition to finish from. Rename rewrites records, so an alias would add a second vocabulary surface without solving a current requirement.
+  Date/Author: 2026-12-11, Travis Ennis.
+
+- Decision: Fail a rename before any write when any task record cannot be parsed.
+  Rationale: the command promises to rewrite every record carrying `old`, and an unparseable record may still carry it. `label init` can seed the readable records because it leaves labels undefined, but retiring a definition over an uninspected record is not recoverable by rerunning the same command.
   Date/Author: 2026-12-11, Travis Ennis.
 
 - Decision: Treat a real rename as successful with a no-op report when the catalog exists, `old` is absent, `new` is defined, and no record carries `old`.
@@ -130,7 +138,7 @@ The decision of record is `docs/adr/036-add-an-authored-task-label-catalog.md`. 
 
 ## Outcomes & Retrospective
 
-M1 through M3 are implemented on `feat/label-catalog`. The catalog model validates and writes `.ahm/labels.json` atomically; `task labels`, workflow validation, and `task edit --add-label` consume it without changing the no-catalog behavior. M3 adds `ahm label init`, which merges used labels and defaults into the project catalog, preserves existing definitions, skips unrepresentable historical names with a warning, and supports dry-run and structured output without rewriting task records or indexes. Focused tests, the full Go suite, CLI documentation parity, Markdown lint, and `GOTOOLCHAIN=go1.27.5 just ci` pass. The final retrospective still owes the rename outcome, the full documentation set, the home-mode branch-scope limitation, and the absence of aliases and strict enforcement.
+M1 through M4 are implemented on `feat/label-catalog`. The catalog model validates and writes `.ahm/labels.json` atomically; `task labels`, workflow validation, and `task edit --add-label` consume it without changing the no-catalog behavior. M3 adds `ahm label init`, which merges used labels and defaults into the project catalog, preserves existing definitions, skips unrepresentable historical names with a warning, and supports dry-run and structured output without rewriting task records or indexes. M4 adds `ahm label rename`, which rewrites every affected record in every bucket, preserves the first new label position while collapsing duplicates, updates `updated` timestamps, moves or preserves catalog descriptions, regenerates indexes last, supports both retry interruption points, and fails before writing if a record cannot be parsed. Focused tests, the full Go suite, CLI documentation parity, Markdown lint, and `GOTOOLCHAIN=go1.27.5 just ci` pass. The final retrospective still owes the full documentation set, the home-mode branch-scope limitation, and the absence of aliases and strict enforcement.
 
 ## Context and Orientation
 
@@ -190,7 +198,7 @@ Define a `labelInitReport` with the catalog path, a `dry_run` flag, a `created` 
 
 Implement `label rename` in the same command file. It requires an existing catalog and returns a usage error telling the user to run `ahm label init` if the file is absent. Read and validate the catalog and reject a malformed catalog before taking the lock. Validate both names with the catalog name rules and reject `old == new`. Then run under `withWorkflowRecordLock(!a.opts.dryRun, ...)`.
 
-Under the lock, reload the catalog and all tasks. `old` must be defined in the catalog, even when records use it; a used-but-undefined `old` returns a usage error naming `ahm label init` and the catalog path so the operator can define or seed it first. If `old` is not defined and `new` is defined with no record carrying `old`, report a no-op (this is the already-renamed state after an interrupted catalog write) and continue to index regeneration; otherwise return the usage error.
+Under the lock, reload the catalog and all tasks. Fail before any write when a task record cannot be parsed, because the command cannot prove it found every record carrying `old`. `old` must be defined in the catalog, even when records use it; a used-but-undefined `old` returns a usage error naming `ahm label init` and the catalog path so the operator can define or seed it first. If `old` is not defined and `new` is defined with no record carrying `old`, report a no-op (this is the already-renamed state after an interrupted catalog write) and continue to index regeneration; otherwise return the usage error.
 
 If `old` is defined but no records carry it, the rename changes only the catalog. If `old` is used, plan the record rewrites.
 
@@ -375,7 +383,7 @@ The new production code lives in `internal/ahm/label_catalog.go` and `internal/a
     type labelRenameReport struct {
         Old            string   `json:"old"`
         New            string   `json:"new"`
-        Catalog        string   `json:"catalog,omitempty"`
+        Catalog        string   `json:"catalog"`
         DryRun         bool     `json:"dry_run"`
         Changed        bool     `json:"changed"`
         CatalogChanged bool     `json:"catalog_changed"`
@@ -408,6 +416,8 @@ The new production code lives in `internal/ahm/label_catalog.go` and `internal/a
 Reused functions and types include `withWorkflowRecordLock`, `getTasks`, `taskLabelSet`, `parseList`, `formatList`, `renderTask`, `writeOwned`, `writeIndexes`, `displayPath`, `detectRootForCheckout`, and the shared emitter. No new dependency, external command, network call, or Git ref operation is required.
 
 ## Revision Notes
+
+- 2026-12-11: M4 complete. Added `ahm label rename`, including catalog and name validation, all-bucket rewrites, first-position/deduplicating label mapping, `updated` timestamps, catalog description movement or preservation, records-first/catalog-second/indexes-last ordering, and retry hooks at both interruption points. The report includes old/new names, display-path record lists, dry-run wording, and structured `changed` and `catalog_changed` fields. An unparseable record fails the rename before any write, because the command cannot prove it found every carrier of the old label. Enum parse errors now leave path labeling to their caller, so home-mode refusals render `store:tasks/...` without leaking the absolute store path. CLI inventories, command references, the CLI overview, the architecture map, and this plan are updated. Focused and full tests cover all buckets, dedupe, unrelated records, existing-new descriptions, defined-unused labels, validation refusals, malformed catalogs and unparseable records, dry-run no-write, both retry paths, partial record sets, and home mode.
 
 - 2026-12-11: M3 complete. Added the `label` command group and `label init`, which seeds used labels plus `type:task` and `area:unknown`, preserves existing catalog order and descriptions, appends missing names sorted, warns on partial task parses, skips unrepresentable used names with a warning, and writes only the project catalog. Real runs hold the record lock; dry runs take no lock and write nothing. Text, JSON, and plain reports cover created, updated, unchanged, and dry-run states. Updated the CLI inventories and references, the CLI overview, and the architecture map. Focused tests, `go test ./...`, `just cli-parity`, `just docs-md-lint`, and `GOTOOLCHAIN=go1.27.5 just ci` pass; the first review had no blocking findings, both documentation/plan should-fix items were addressed, and the fresh re-review found no remaining findings.
 

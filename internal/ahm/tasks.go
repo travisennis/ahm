@@ -175,7 +175,7 @@ func parseTaskFromData(data []byte, path string, bucket string) (Task, error) {
 		meta:          meta,
 		sourceHash:    hashBytes(data),
 	}
-	if err := validateTaskEnums(task, path); err != nil {
+	if err := validateTaskEnums(task); err != nil {
 		return Task{}, err
 	}
 	return task, nil

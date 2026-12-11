@@ -53,6 +53,7 @@ supersede
 
 ```text ahm-inventory label-subcommands
 init
+rename
 ```
 
 ```text ahm-inventory store-subcommands
@@ -84,7 +85,8 @@ All non-task commands share these guarantees unless stated otherwise:
 
 - **`--dry-run`**: previews the operation without writing files. Supported by
   `init`, `index`, `adr create`, ADR lifecycle commands, `label init`,
-  `store path`, `store unregister`, `store adopt`, and `store migrate`.
+  `label rename`, `store path`, `store unregister`, `store adopt`, and
+  `store migrate`.
 - **`--json` / `--plain`**: structured output mode. Unsupported commands print
   text regardless of the flag.
 
@@ -342,6 +344,10 @@ definition, and `ahm init` never creates, rewrites, or removes it. A malformed
 catalog is a workflow validation error. See
 [ADR 036](../../adr/036-add-an-authored-task-label-catalog.md).
 
+The command group has two operations: `label init` bootstraps or extends the
+catalog from current usage, and `label rename` retires a defined label across
+every bucket. Both are checkout-scoped and refuse `--project`.
+
 ### `label init`
 
 Creates or extends `.ahm/labels.json` from the labels task records use plus the
@@ -383,6 +389,58 @@ created .ahm/labels.json
   add area:unknown
   add type:task
 total: 3
+```
+
+### `label rename <old> <new>`
+
+Retires a catalog-defined label by rewriting every task record that carries it
+and updating `.ahm/labels.json`.
+
+**Guarantees:**
+
+- Requires an existing catalog and a defined `old` label, except for the
+  already-renamed no-op below. A missing catalog or a used-but-undefined `old`
+  label is a usage error (exit 2) naming `ahm label init`; define or seed the
+  label first. Both names must satisfy the catalog name rules, and `old` and
+  `new` must differ.
+- Rewrites every matching record in the active, completed, and cancelled
+  buckets. The first resulting `new` label keeps its position, later `new`
+  copies collapse, every other label keeps its order, and records without
+  `old` are not rewritten. Each rewritten record receives an `updated`
+  timestamp and is written atomically.
+- Writes records first, the catalog second, and regenerates indexes last. When
+  `new` is not defined, the old definition keeps its position with the new name
+  and the old description. When `new` is already defined, its definition and
+  description win and the old entry is removed.
+- A defined-but-unused label changes only the catalog. A rename with no records
+  to change still regenerates indexes, so a retry after an interruption finishes
+  the work. The already-renamed state — `old` absent, `new` defined, and no
+  record carrying `old` — reports no work and regenerates indexes.
+- In home mode the command rewrites the shared store backlog, warns that those
+  records are shared across branches, and leaves the catalog in the project
+  checkout. It never writes a catalog into the store.
+- A malformed catalog exits 1 before any record or catalog write. An
+  unreadable records root or any task record that cannot be parsed also exits 1
+  before writing, because the command cannot prove it found every record
+  carrying `old`. `--dry-run` takes no record lock and writes no records,
+  catalog, indexes, or lock directory; it still validates and reports the same
+  planned changes.
+- Text output prints `rename <old> -> <new>` (or `would rename ...`), one
+  `records:` count, one indented line per changed record, and a `catalog:`
+  action (`updated`, `unchanged`, or `would update`). `--json` and `--plain`
+  emit `old`, `new`, `catalog`, `dry_run`, `changed`, `catalog_changed`, and
+  `records` (always an array). `changed` is true when at least one record or the
+  catalog changes (or would change under `--dry-run`); it is false for the
+  already-renamed no-op.
+
+For example:
+
+```text
+rename area:cli -> area:command-line
+records: 2
+  .ahm/tasks/active/001.md
+  .ahm/tasks/completed/002.md
+catalog: updated .ahm/labels.json
 ```
 
 ### `store`

@@ -138,7 +138,7 @@ behavior.
 | `--json` | Emits structured JSON for commands that use the shared emitter. For task list/show commands, this returns parsed task structs with lowercase snake_case keys (`id`, `title`, `status`, `priority`, etc.). With `task list --all-projects` or `task ready --all-projects`, each object carries a `project` field; with `--fields`, the object contains the selected fields in the requested order, with `project` always first. Takes precedence over `--plain` and `--text`. |
 | `--plain` | Emits stable line-oriented output for shared-emitter responses by printing compact JSON on one line. For `task search`, it prints the same lines as the default text mode without the `[body]` marker, so the line stays byte-identical to the `task list` line. With `task list --all-projects` or `task ready --all-projects`, it prints the same project-qualified task lines, or tab-separated selected fields when `--fields` is set. Ignored by other commands with custom text output. Takes precedence over `--text`. |
 | `--text` | Emits human-friendly text output. This is the default mode. The flag exists for explicit clarity in scripts but does not override `--json` or `--plain`. |
-| `--dry-run` | Previews supported write operations without writing files. Supported by `init`, `index`, `adr create`, ADR lifecycle commands, `label init`, `task create`, `task import`, `task edit`, task status transitions, task dependency add/remove, `store path`, `store unregister`, `store adopt`, and `store migrate`. |
+| `--dry-run` | Previews supported write operations without writing files. Supported by `init`, `index`, `adr create`, ADR lifecycle commands, `label init`, `label rename`, `task create`, `task import`, `task edit`, task status transitions, task dependency add/remove, `store path`, `store unregister`, `store adopt`, and `store migrate`. |
 | `--force` | Overrides strict acceptance checks during `task complete`, a whole-body `task edit` that would drop a `## Comments` or `## Cancellation Reason` section, the refusal of `store migrate --to home` when the project's records have uncommitted changes, and the refusal of a `store migrate` or `store adopt` whose destination record differs from the record arriving or shares an ID in another bucket. It never creates, overwrites, or removes `AGENTS.md`. |
 | `--help`, `-h` | Prints command help. |
 | `--version` | Prints the ahm binary version. |
@@ -238,6 +238,12 @@ catalog (`created`, `updated`, or `unchanged`, or `would ...` under
 `--dry-run`), one `add <label>` line per added definition, and a final `total:`
 count. JSON and plain carry `path`, `dry_run`, `created`, `added` (always an
 array), and `total`.
+
+`label rename` also uses the shared emitter. Text prints a `rename` line with
+the old and new names (or `would rename ...`), a `records:` count with one
+indented display path per changed record, and a `catalog:` action (`updated`,
+`unchanged`, or `would update`). JSON and plain carry `old`, `new`, `catalog`,
+`dry_run`, `changed`, `catalog_changed`, and `records` (always an array).
 
 Some task commands use command-specific text output regardless of the output
 mode:

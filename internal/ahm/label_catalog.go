@@ -147,6 +147,59 @@ func writeLabelCatalog(paths workflowPaths, cat labelCatalog) error {
 	return writeOwned(paths, paths.labelCatalogPath(), data)
 }
 
+// renameLabelDefinition retires old in favor of new. When new is not defined,
+// the old definition keeps its position and description under the new name.
+// When new is already defined, its definition and position win and the old
+// entry is removed. It reports false when old is absent, which is the state a
+// completed rename leaves behind.
+func renameLabelDefinition(cat labelCatalog, old string, new string) (labelCatalog, bool) {
+	oldIndex, newIndex := -1, -1
+	for i, definition := range cat.Labels {
+		switch definition.Name {
+		case old:
+			oldIndex = i
+		case new:
+			newIndex = i
+		}
+	}
+	if oldIndex < 0 {
+		return cat, false
+	}
+
+	labels := make([]labelDefinition, 0, len(cat.Labels))
+	for i, definition := range cat.Labels {
+		if i == oldIndex {
+			if newIndex >= 0 {
+				continue
+			}
+			definition.Name = new
+		}
+		labels = append(labels, definition)
+	}
+	return labelCatalog{Version: cat.Version, Labels: labels}, true
+}
+
+// renameTaskLabelValues maps old to new in one parsed labels list. The first
+// resulting new keeps its position, later copies of new collapse, and every
+// other label keeps its original order, including unrelated duplicates.
+func renameTaskLabelValues(labels []string, old string, new string) []string {
+	result := make([]string, 0, len(labels))
+	newSeen := false
+	for _, label := range labels {
+		if label == old {
+			label = new
+		}
+		if label == new {
+			if newSeen {
+				continue
+			}
+			newSeen = true
+		}
+		result = append(result, label)
+	}
+	return result
+}
+
 // mergeLabelCatalog adds required names to an existing catalog without
 // removing, reordering, or re-describing any existing definition. Missing names
 // are appended in sorted order and returned as added. The zero catalog is a new

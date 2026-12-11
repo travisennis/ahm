@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"time"
 
 	"github.com/spf13/cobra"
 )
@@ -56,6 +57,48 @@ func (r labelInitReport) RenderText(w io.Writer) error {
 	return err
 }
 
+// labelRenameReport is the structured result of `ahm label rename`. Records
+// always carries an array so consumers can distinguish a no-op from a missing
+// field.
+type labelRenameReport struct {
+	Old            string   `json:"old"`
+	New            string   `json:"new"`
+	Catalog        string   `json:"catalog"`
+	DryRun         bool     `json:"dry_run"`
+	Changed        bool     `json:"changed"`
+	CatalogChanged bool     `json:"catalog_changed"`
+	Records        []string `json:"records"`
+}
+
+// RenderText names the rename, the affected record count, and the catalog
+// action. Dry-run wording applies to the action line and catalog line.
+func (r labelRenameReport) RenderText(w io.Writer) error {
+	action := "rename"
+	if r.DryRun {
+		action = "would rename"
+	}
+	if _, err := fmt.Fprintf(w, "%s %s -> %s\n", action, r.Old, r.New); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "records: %d\n", len(r.Records)); err != nil {
+		return err
+	}
+	for _, path := range r.Records {
+		if _, err := fmt.Fprintf(w, "  %s\n", path); err != nil {
+			return err
+		}
+	}
+	catalogAction := "unchanged"
+	switch {
+	case r.CatalogChanged && r.DryRun:
+		catalogAction = "would update"
+	case r.CatalogChanged:
+		catalogAction = "updated"
+	}
+	_, err := fmt.Fprintf(w, "catalog: %s %s\n", catalogAction, r.Catalog)
+	return err
+}
+
 func (a *app) labelCommand() *cobra.Command {
 	label := &cobra.Command{
 		Use:   "label",
@@ -70,16 +113,18 @@ definition, and 'ahm task edit --add-label' accepts every defined label.
 
 Examples:
   ahm label init
+  ahm label rename area:cli area:command-line
   ahm --dry-run label init
   ahm --json label init`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				return usageError(fmt.Sprintf("unknown subcommand %q for %q", args[0], cmd.CommandPath()))
 			}
-			return usageError("label requires a subcommand\n  ahm label init")
+			return usageError("label requires a subcommand\n  ahm label init\n  ahm label rename <old> <new>")
 		},
 	}
 	label.AddCommand(a.labelInitCommand())
+	label.AddCommand(a.labelRenameCommand())
 	return label
 }
 
@@ -115,6 +160,198 @@ Examples:
 			return a.labelInit()
 		},
 	}
+}
+
+func (a *app) labelRenameCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "rename <old> <new>",
+		Short: "Rename a catalog label in every task record",
+		Long: `Rename a defined catalog label and rewrite every task record that carries it.
+
+The catalog must exist and define the old label. Both names use the catalog
+name rules, and old and new must differ. Every record in the active, completed,
+and cancelled buckets is rewritten; the first new label keeps its position,
+duplicate new labels collapse, unrelated labels and records are untouched, and
+rewritten records receive a new updated timestamp.
+
+Records are written first, the catalog second, and indexes last. When new is
+not defined, the old description moves to it; when new is already defined, its
+description wins and the old entry is removed. An interrupted run can be
+repeated safely. After the catalog has been updated, a rerun reports no work and
+regenerates indexes.
+
+In home mode the command rewrites the shared store backlog and warns that the
+records are shared across branches; the catalog remains in the project
+checkout. It refuses --project and a missing or malformed catalog. An
+unreadable records root or any record that cannot be parsed also fails before a
+write, because every record carrying the old label must be found. A used but
+undefined old label must be seeded or defined first, for example with
+'ahm label init'.
+
+Supports --json, --plain, and --text output. Use --dry-run to preview the
+rewrite without taking the record lock or writing records, the catalog, or
+indexes.
+
+Examples:
+  ahm label rename area:cli area:command-line
+  ahm --dry-run label rename area:cli area:command-line
+  ahm --json label rename type:bug type:defect`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) != 2 {
+				return usageError("label rename requires an old and new label\n  ahm label rename <old> <new>")
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := a.detectRootForCheckout(); err != nil {
+				return err
+			}
+			return a.labelRename(args[0], args[1])
+		},
+	}
+}
+
+// labelRenameHook lets tests pause between the record writes, the catalog
+// write, and index regeneration.
+var labelRenameHook = func(stage string) error { return nil }
+
+// labelRename retires one catalog label. The pre-lock catalog read rejects a
+// missing or malformed catalog before the record lock creates any state; the
+// locked read then makes the decision against the bytes the mutation uses.
+func (a *app) labelRename(oldLabel string, newLabel string) error {
+	defer a.emitWarnings()
+	if oldLabel == newLabel {
+		return usageError("label rename requires two different labels")
+	}
+	if err := validateLabelCatalogName(oldLabel); err != nil {
+		return usageError(fmt.Sprintf("label rename old label: %v", err))
+	}
+	if err := validateLabelCatalogName(newLabel); err != nil {
+		return usageError(fmt.Sprintf("label rename new label: %v", err))
+	}
+
+	paths := a.workflowPaths()
+	_, present, err := readLabelCatalog(paths)
+	if err != nil {
+		return err
+	}
+	if !present {
+		return usageError(labelRenameMissingCatalogError(paths))
+	}
+
+	var report labelRenameReport
+	err = a.withWorkflowRecordLock(!a.opts.dryRun, func() error {
+		paths := a.workflowPaths()
+		catalog, present, err := readLabelCatalog(paths)
+		if err != nil {
+			return err
+		}
+		if !present {
+			return usageError(labelRenameMissingCatalogError(paths))
+		}
+
+		tasks, readErr, parseErr := collectTasksForPathsDetailed(paths)
+		if readErr != nil {
+			return readErr
+		}
+		if parseErr != nil {
+			// A bulk rename must not retire a definition while an unparseable
+			// record may still carry it. Unlike label init, which can seed the
+			// readable records, this command cannot finish the rewrite safely.
+			return fmt.Errorf("label rename cannot scan all task records: %w", parseErr)
+		}
+
+		oldDefined, newDefined := false, false
+		for _, definition := range catalog.Labels {
+			switch definition.Name {
+			case oldLabel:
+				oldDefined = true
+			case newLabel:
+				newDefined = true
+			}
+		}
+
+		affected := make([]Task, 0)
+		for _, task := range tasks {
+			if taskLabelSet(task)[oldLabel] {
+				affected = append(affected, task)
+			}
+		}
+
+		catalogPath := paths.displayPath(paths.labelCatalogPath())
+		if !oldDefined {
+			if newDefined && len(affected) == 0 {
+				report = labelRenameReport{
+					Old:     oldLabel,
+					New:     newLabel,
+					Catalog: catalogPath,
+					DryRun:  a.opts.dryRun,
+					Records: []string{},
+				}
+				if a.opts.dryRun {
+					return nil
+				}
+				a.invalidateTasks()
+				return a.writeIndexes()
+			}
+			return usageError(fmt.Sprintf(
+				"label rename %q -> %q: label %q is not defined in %s; run `ahm label init` or define it in the catalog before renaming",
+				oldLabel, newLabel, oldLabel, catalogPath))
+		}
+
+		updatedCatalog, catalogChanged := renameLabelDefinition(catalog, oldLabel, newLabel)
+		records := make([]string, 0, len(affected))
+		for _, task := range affected {
+			records = append(records, paths.displayPath(task.Path))
+		}
+		report = labelRenameReport{
+			Old:            oldLabel,
+			New:            newLabel,
+			Catalog:        catalogPath,
+			DryRun:         a.opts.dryRun,
+			Changed:        len(affected) > 0 || catalogChanged,
+			CatalogChanged: catalogChanged,
+			Records:        records,
+		}
+
+		if paths.inStore() && len(affected) > 0 {
+			a.addWarning("task records are shared across branches in home mode; this rename rewrites the shared backlog, not just this checkout")
+		}
+		if a.opts.dryRun {
+			return nil
+		}
+
+		now := time.Now().Format(time.RFC3339)
+		for _, task := range affected {
+			updated := task
+			updated.Labels = formatList(renameTaskLabelValues(parseList(task.Labels), oldLabel, newLabel))
+			updated.Updated = now
+			if err := writeOwned(paths, task.Path, []byte(renderTask(updated))); err != nil {
+				return err
+			}
+		}
+		if err := labelRenameHook("after-records"); err != nil {
+			return err
+		}
+		if catalogChanged {
+			if err := writeLabelCatalog(paths, updatedCatalog); err != nil {
+				return err
+			}
+			if err := labelRenameHook("after-catalog"); err != nil {
+				return err
+			}
+		}
+		a.invalidateTasks()
+		return a.writeIndexes()
+	})
+	if err != nil {
+		return err
+	}
+	return a.emit(report)
+}
+
+func labelRenameMissingCatalogError(paths workflowPaths) string {
+	return fmt.Sprintf("label rename requires a label catalog at %s; run `ahm label init` first", paths.displayPath(paths.labelCatalogPath()))
 }
 
 // labelInit plans the merge under the record lock, so the used-label set cannot

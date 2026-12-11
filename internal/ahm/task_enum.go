@@ -18,15 +18,19 @@ func validateTaskCreateEnums(parsed taskCreateArgs) error {
 	return nil
 }
 
-func validateTaskEnums(task Task, source string) error {
+// validateTaskEnums reports an invalid enum without embedding a filesystem
+// path. The caller that reads the record owns the path label, so a store record
+// is rendered as store:<relative-path> exactly once instead of leaking its
+// absolute machine path through the parse error.
+func validateTaskEnums(task Task) error {
 	if !validTaskStatus(task.Status) {
-		return fmt.Errorf("%s: %s", source, enumError("status", task.Status, statusOrder()))
+		return fmt.Errorf("%s", enumError("status", task.Status, statusOrder()))
 	}
 	if !validTaskPriority(task.Priority) {
-		return fmt.Errorf("%s: %s", source, enumError("priority", task.Priority, priorityOrder()))
+		return fmt.Errorf("%s", enumError("priority", task.Priority, priorityOrder()))
 	}
 	if !validTaskEffort(task.Effort) {
-		return fmt.Errorf("%s: %s", source, enumError("effort", task.Effort, effortOrder()))
+		return fmt.Errorf("%s", enumError("effort", task.Effort, effortOrder()))
 	}
 	return nil
 }

@@ -340,6 +340,107 @@ func TestLabelCatalogMerge(t *testing.T) {
 	})
 }
 
+func TestRenameLabelDefinition(t *testing.T) {
+	t.Run("moves the old definition and description in place", func(t *testing.T) {
+		cat := labelCatalog{Version: 1, Labels: []labelDefinition{
+			{Name: "zeta", Description: "keep zeta"},
+			{Name: "area:cli", Description: "Command-line work."},
+			{Name: "type:task"},
+		}}
+		got, changed := renameLabelDefinition(cat, "area:cli", "area:command-line")
+		if !changed {
+			t.Fatal("renameLabelDefinition reported no change")
+		}
+		want := []labelDefinition{
+			{Name: "zeta", Description: "keep zeta"},
+			{Name: "area:command-line", Description: "Command-line work."},
+			{Name: "type:task"},
+		}
+		if !slices.Equal(got.Labels, want) {
+			t.Errorf("labels = %#v, want %#v", got.Labels, want)
+		}
+	})
+
+	t.Run("keeps an existing new definition and description", func(t *testing.T) {
+		cat := labelCatalog{Version: 1, Labels: []labelDefinition{
+			{Name: "old", Description: "old description"},
+			{Name: "new", Description: "new description"},
+		}}
+		got, changed := renameLabelDefinition(cat, "old", "new")
+		if !changed {
+			t.Fatal("renameLabelDefinition reported no change")
+		}
+		want := []labelDefinition{{Name: "new", Description: "new description"}}
+		if !slices.Equal(got.Labels, want) {
+			t.Errorf("labels = %#v, want %#v", got.Labels, want)
+		}
+	})
+
+	t.Run("missing old is unchanged", func(t *testing.T) {
+		cat := labelCatalog{Version: 1, Labels: []labelDefinition{{Name: "new"}}}
+		got, changed := renameLabelDefinition(cat, "old", "new")
+		if changed {
+			t.Fatal("renameLabelDefinition reported a change")
+		}
+		if !slices.Equal(got.Labels, cat.Labels) {
+			t.Errorf("labels = %#v, want %#v", got.Labels, cat.Labels)
+		}
+	})
+}
+
+func TestRenameTaskLabelValues(t *testing.T) {
+	tests := []struct {
+		name   string
+		labels []string
+		old    string
+		new    string
+		want   []string
+	}{
+		{
+			name:   "maps in place",
+			labels: []string{"type:task", "area:cli", "area:docs"},
+			old:    "area:cli",
+			new:    "area:command-line",
+			want:   []string{"type:task", "area:command-line", "area:docs"},
+		},
+		{
+			name:   "old before existing new collapses later new",
+			labels: []string{"area:cli", "type:task", "area:new"},
+			old:    "area:cli",
+			new:    "area:new",
+			want:   []string{"area:new", "type:task"},
+		},
+		{
+			name:   "existing new before old keeps the first position",
+			labels: []string{"area:new", "type:task", "area:cli"},
+			old:    "area:cli",
+			new:    "area:new",
+			want:   []string{"area:new", "type:task"},
+		},
+		{
+			name:   "repeated old collapses",
+			labels: []string{"area:cli", "type:task", "area:cli"},
+			old:    "area:cli",
+			new:    "area:command-line",
+			want:   []string{"area:command-line", "type:task"},
+		},
+		{
+			name:   "unrelated duplicates survive",
+			labels: []string{"area:docs", "area:docs", "area:cli"},
+			old:    "area:cli",
+			new:    "area:command-line",
+			want:   []string{"area:docs", "area:docs", "area:command-line"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := renameTaskLabelValues(tt.labels, tt.old, tt.new); !slices.Equal(got, tt.want) {
+				t.Errorf("renameTaskLabelValues(%v) = %v, want %v", tt.labels, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestLabelCatalogDefaultTaskLabels(t *testing.T) {
 	if got, want := strings.Join(defaultTaskLabels, ", "), "type:task, area:unknown"; got != want {
 		t.Errorf("defaultTaskLabels = %q, want %q", got, want)
