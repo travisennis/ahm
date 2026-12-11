@@ -154,6 +154,10 @@ its own change, because it is a behavior fix independent of the command list.
 - Task 278 decides this; tasks 276 (`store unregister`) and 277 (`store list`)
   implement two accepted commands, and task 288 implements the managed-root
   refusal this decision requires.
+- ADR 035 partially amends this decision's record-relocation boundary by
+  allowing `store adopt` to move records between two home-store project
+  directories when a project's derived key changes. The store still does not
+  own record contents; adoption is a relocation, not a content operation.
 - ADR 022 narrows `ahm` to a tasks-and-ADRs records CLI and requires
   `docs/VISION.md` to state the store family's place in that boundary.
 - ADR 023 defines the home store and its registry; ADR 024 serializes registry
