@@ -617,6 +617,58 @@ func TestValidationReportsAnUnreadableStoreRecordsDirectory(t *testing.T) {
 	assertNotContains(t, stdout, "store_dir_unreadable")
 }
 
+func TestValidationReportsNonDirectoryStorePathsAsUnreadable(t *testing.T) {
+	tests := []struct {
+		name        string
+		broken      func(storePaths) string
+		wantBlocked func(storePaths) string
+	}{
+		{
+			name:        "records root is a file",
+			broken:      func(store storePaths) string { return store.recordsDir() },
+			wantBlocked: func(storePaths) string { return "store:tasks" },
+		},
+		{
+			name:        "store project directory is a file",
+			broken:      func(store storePaths) string { return store.ProjectDir },
+			wantBlocked: func(store storePaths) string { return "store:projects/" + filepath.Base(store.ProjectDir) },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setStoreHome(t)
+			root := t.TempDir()
+			writeHomeModeConfig(t, root)
+			if _, stderr, code := runCLI(t, "--root", root, "init"); code != 0 {
+				t.Fatalf("init failed: %s", stderr)
+			}
+			store, err := resolveStore(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			broken := tt.broken(store)
+			if err := os.RemoveAll(broken); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, broken, "not a directory\n")
+
+			stdout, stderr, code := runCLI(t, "--root", root, "--json", "doctor")
+			if code != 1 {
+				t.Fatalf("doctor code = %d, want 1: stdout=%q stderr=%q", code, stdout, stderr)
+			}
+			assertContainsAll(t, stdout,
+				`"code": "store_dir_unreadable"`,
+				`"path": "store:tasks"`,
+				"the store's task records directory could not be read: "+tt.wantBlocked(store)+" is not a directory",
+				`"code": "task_dir_unreadable"`,
+				"reading "+tt.wantBlocked(store)+": not a directory",
+			)
+			assertNotContains(t, stdout, "the store's task records directory is missing")
+		})
+	}
+}
+
 // TestStoreRecordLinksResolveAgainstTheProjectLayout covers the ADR 023
 // resolution order: a relative link resolves against the record's own directory
 // first, and against the record's logical in-project directory when that target

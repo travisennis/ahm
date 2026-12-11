@@ -1,6 +1,8 @@
 package ahm
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -17,6 +19,42 @@ func relPath(root string, path string) string {
 		return filepath.ToSlash(path)
 	}
 	return filepath.ToSlash(rel)
+}
+
+// firstNonDirectoryComponent returns the first component of path, walking from
+// the filesystem root down, that exists but is not a directory. It returns an
+// empty string when every existing component is a directory, including when
+// path itself does not exist. A component that exists but cannot be inspected
+// is returned as an error.
+//
+// The walk is required because os.Stat reports a path below a regular file
+// differently on each platform: Unix returns ENOTDIR, while Windows reports
+// ERROR_PATH_NOT_FOUND, which errors.Is(err, os.ErrNotExist) accepts. Checking
+// each prefix in order recognizes a non-directory ancestor on both platforms.
+func firstNonDirectoryComponent(path string) (string, error) {
+	clean := filepath.Clean(path)
+	prefixes := []string{clean}
+	for current := clean; ; {
+		parent := filepath.Dir(current)
+		if parent == current {
+			break
+		}
+		prefixes = append(prefixes, parent)
+		current = parent
+	}
+	for i := len(prefixes) - 1; i >= 0; i-- {
+		info, err := os.Stat(prefixes[i])
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() {
+			return prefixes[i], nil
+		}
+	}
+	return "", nil
 }
 
 // pathWithin reports whether path is root itself or lies below it. Both are

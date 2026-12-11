@@ -239,8 +239,8 @@ func validateRecordsNotInProject(paths workflowPaths, report *validationReport) 
 		// cannot carry that distinction on Windows: syscall.ENOTDIR is
 		// ERROR_PATH_NOT_FOUND there, and Errno.Is accepts it as
 		// os.ErrNotExist, so a regular file at the bucket's path would read as
-		// absent and be skipped. adrFilePaths and taskFilePathsFor carry the
-		// same guard for the same reason.
+		// absent and be skipped. adrFilePaths carries the same exact-path guard
+		// for the same reason.
 		info, err := os.Stat(dir)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -351,7 +351,19 @@ func projectEntryClaimsPath(entry projectEntry, path string) bool {
 // A missing directory that store_key_changed explains is not reported again:
 // the re-key finding already names the cause and the repair.
 func validateStoreReadable(paths workflowPaths, report *validationReport, explainedByKeyChange bool) {
-	_, err := os.ReadDir(paths.recordsRoot)
+	blocked, err := firstNonDirectoryComponent(paths.recordsRoot)
+	if err != nil {
+		report.addError("store_dir_unreadable", paths.displayPath(paths.recordsRoot), fmt.Sprintf("the store's task records directory could not be read: %v", err))
+		return
+	}
+	if blocked != "" {
+		// Windows classifies a path below a regular file as os.ErrNotExist, so
+		// ReadDir alone would call this missing. The path exists but is not a
+		// directory, which is unreadable rather than absent.
+		report.addError("store_dir_unreadable", paths.displayPath(paths.recordsRoot), fmt.Sprintf("the store's task records directory could not be read: %s is not a directory", paths.displayBlockedPath(blocked)))
+		return
+	}
+	_, err = os.ReadDir(paths.recordsRoot)
 	if err == nil {
 		return
 	}

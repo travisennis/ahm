@@ -34,16 +34,15 @@ var taskBuckets = []string{"active", "completed", "cancelled"}
 // active, completed, and cancelled buckets. It skips index.md and
 // non-.md entries. Directories that do not exist are silently skipped.
 func taskFilePathsFor(paths workflowPaths) ([]taskFileInfo, error) {
-	// A non-directory records root makes every bucket path unreadable. On
-	// Windows that surfaces as os.ErrNotExist when each bucket is read, so
-	// check the root itself and report the broken layout instead of silently
-	// treating every bucket as absent.
-	if info, err := os.Stat(paths.recordsRoot); err == nil {
-		if !info.IsDir() {
-			return nil, fmt.Errorf("reading %s: not a directory", paths.displayPath(paths.recordsRoot))
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	// A non-directory records root, or a non-directory component above it,
+	// makes every bucket path unreadable. On Windows that surfaces as
+	// os.ErrNotExist when each bucket is read, so check the whole path and
+	// report the broken layout instead of silently treating every bucket as
+	// absent.
+	if blocked, err := firstNonDirectoryComponent(paths.recordsRoot); err != nil {
 		return nil, fmt.Errorf("reading %s: %w", paths.displayPath(paths.recordsRoot), err)
+	} else if blocked != "" {
+		return nil, fmt.Errorf("reading %s: not a directory", paths.displayBlockedPath(blocked))
 	}
 	var files []taskFileInfo
 	for _, bucket := range taskBuckets {

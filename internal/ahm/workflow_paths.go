@@ -205,6 +205,18 @@ func (p workflowPaths) displayPath(path string) string {
 	return relPath(p.projectRoot, path)
 }
 
+// displayBlockedPath renders a path component that makes the records root
+// unreadable. A component inside the records root renders like any other record
+// path, while one at or above the store's project directory renders against
+// the store root so it does not collapse to "store:" or a project-relative
+// path that leaves the store.
+func (p workflowPaths) displayBlockedPath(path string) string {
+	if p.inStore() && !pathWithin(p.recordsRoot, path) {
+		return p.store.displayPath(path)
+	}
+	return p.displayPath(path)
+}
+
 // recordPath renders the `path` field of a task in a structured payload and
 // the record path in a dry-run create, move, or unblock preview. A store path
 // is displayed the same way displayPath displays it, so a store record is

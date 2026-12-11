@@ -277,9 +277,13 @@ Paths in validation findings, error messages, index listings, and lock errors
 render as `store:<path-relative-to-the-store-project-directory>` in home mode
 (for example, `store:tasks/active/001.md`) and repository-relative paths in
 project mode. A lock at the store root, where no project directory contains it,
-renders relative to the store root instead (`store:.lock/store-state`). The JSON
-`path` field of a task and the dry-run create, move, and unblock previews use the
-same store display in home mode, and in project mode they carry the record's own
+renders relative to the store root instead (`store:.lock/store-state`). A
+non-directory component that blocks the records root follows the same rule: one
+at or above the store project directory renders relative to the store root (for
+example, `store:projects` or `store:projects/<dir>`), while one inside the
+records root renders as a records path. The JSON `path` field of a task and the
+dry-run create, move, and unblock previews use the same store display in home
+mode, and in project mode they carry the record's own
 absolute path with forward slashes on every platform, matching the index links
 and the `store:` rendering so one payload never mixes separators. This field is
 canonicalized rather than byte-identical to the output before the home store

@@ -170,16 +170,17 @@ location map; this section describes what each group does.
   and lock errors render through `displayPath`
   (`store:<path-relative-to-store-project-directory>` in home mode, such as
   `store:tasks/active/001.md`, and repository-relative in project mode).
-  `store adopt` is the exception: its report and refusal messages render
-  through `storePaths.displayPath` instead, relative to the store root
+  Two cases render through `storePaths.displayPath` instead, relative to the
+  store root: `store adopt`'s report and refusal messages
   (`store:projects/<dir>/tasks/...`), because both sides are store project
-  directories. The
-  JSON record path and the dry-run previews render through `recordPath`: the
-  same store-relative display in home mode, and the record's own absolute path
-  with forward slashes in project mode on every platform, so one payload never
-  mixes separators. This is the one project-mode payload canonicalized rather
-  than byte-identical for existing repositories (ADR 031). An operating-system
-  message keeps its own text.
+  directories; and a non-directory component at or above the store project
+  directory that blocks the records root (for example, `store:projects` or
+  `store:projects/<dir>`). The JSON record path and the dry-run previews render
+  through `recordPath`: the same store-relative display in home mode, and the
+  record's own absolute path with forward slashes in project mode on every
+  platform, so one payload never mixes separators. This is the one project-mode
+  payload canonicalized rather than byte-identical for existing repositories
+  (ADR 031). An operating-system message keeps its own text.
 - Cross-store task listings (`task list --all-projects`, `task ready
   --all-projects`) are read-only projections over the store registry. They
   resolve each registered project's store directory and read its records

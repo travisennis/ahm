@@ -7,6 +7,30 @@ import (
 	"testing"
 )
 
+func TestTaskFilePathsForReportsNonDirectoryRecordsRoot(t *testing.T) {
+	t.Run("exact records root is a file", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, filepath.Join(root, ".ahm", "tasks"), "not a directory\n")
+
+		_, err := taskFilePathsFor(workflowPathsFor(root))
+		if err == nil {
+			t.Fatal("taskFilePathsFor succeeded, want a non-directory error")
+		}
+		assertContainsAll(t, err.Error(), "reading .ahm/tasks: not a directory")
+	})
+
+	t.Run("ancestor above the records root is a file", func(t *testing.T) {
+		root := t.TempDir()
+		writeFile(t, filepath.Join(root, ".ahm"), "not a directory\n")
+
+		_, err := taskFilePathsFor(workflowPathsFor(root))
+		if err == nil {
+			t.Fatal("taskFilePathsFor succeeded, want a non-directory error")
+		}
+		assertContainsAll(t, err.Error(), "reading .ahm: not a directory")
+	})
+}
+
 func TestParseFrontMatter(t *testing.T) {
 	meta, body, err := parseFrontMatter("---\nid: 001\ntitle: Test Task\n---\n# Test Task\n")
 	if err != nil {
