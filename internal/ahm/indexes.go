@@ -8,6 +8,18 @@ import (
 )
 
 func (a *app) writeIndexes() error {
+	return a.writeIndexesWithADRCollectionWarning(true)
+}
+
+// writeIndexesAfterADRMutation regenerates indexes after an ADR command has
+// already reported its record collection issues. Suppressing the index pass's
+// aggregate warning keeps an unreadable record's path error from being repeated
+// as a generic parse warning.
+func (a *app) writeIndexesAfterADRMutation() error {
+	return a.writeIndexesWithADRCollectionWarning(false)
+}
+
+func (a *app) writeIndexesWithADRCollectionWarning(warnADRCollection bool) error {
 	defer a.emitWarnings()
 	a.invalidateTasks()
 	tasks, err := a.getTasks()
@@ -17,10 +29,14 @@ func (a *app) writeIndexes() error {
 		}
 		a.addWarning("some task files could not be parsed and were skipped: %s", err)
 	}
-	return a.writeIndexesForTasks(tasks, err == nil)
+	return a.writeIndexesForTasksWithOptions(tasks, err == nil, warnADRCollection)
 }
 
 func (a *app) writeIndexesForTasks(tasks []Task, completeState bool) error {
+	return a.writeIndexesForTasksWithOptions(tasks, completeState, true)
+}
+
+func (a *app) writeIndexesForTasksWithOptions(tasks []Task, completeState bool, warnADRCollection bool) error {
 	// One cache spans generation, the staleness checks, and the post-mutation
 	// validation below, so each ADR and generated index is read once per
 	// mutation instead of once per step.
@@ -30,7 +46,12 @@ func (a *app) writeIndexesForTasks(tasks []Task, completeState bool) error {
 		if writes == nil {
 			return err
 		}
-		a.addWarning("%s", err)
+		// A partial index result can only come from ADR collection: task
+		// records were supplied by the caller. An ADR command has already
+		// reported those issues with their per-record paths.
+		if warnADRCollection {
+			a.addWarning("%s", err)
+		}
 	}
 	paths := sortedKeys(writes)
 	// Index writes are sequential and best-effort. If a mid-batch write

@@ -130,6 +130,10 @@ func collectADRsDetailed(root string) (adrs []ADR, readErr error, parseErr error
 	return adrs, nil, errors.Join(errs...)
 }
 
+func adrReadError(root string, adr ADR) error {
+	return fmt.Errorf("reading %s: %w", relPath(root, adr.Path), adr.readErr)
+}
+
 func parseADR(path string) (ADR, error) {
 	data, err := readWorkflowFile(path)
 	if err != nil {

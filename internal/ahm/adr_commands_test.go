@@ -813,6 +813,202 @@ func TestADRListAndShowReportUnreadableRecordFile(t *testing.T) {
 			`ADR "002" not found`,
 		)
 	})
+
+	t.Run("show json unreadable record returns the path error", func(t *testing.T) {
+		stdout, stderr, code := runCLI(t, "--root", root, "--json", "adr", "show", "002")
+		if code != 1 {
+			t.Errorf("exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+		}
+		if stdout != "" {
+			t.Errorf("stdout = %q, want empty", stdout)
+		}
+		assertContainsAll(t, stderr, "error: reading docs/adr/002-unreadable-decision.md:")
+		assertNotContains(t, stderr,
+			"some ADR files could not be parsed and were skipped",
+			`ADR "002" not found`,
+		)
+	})
+}
+
+func TestADRMutatingCommandsReportUnreadablePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		blocked string
+		args    []string
+		want    string
+	}{
+		{name: "create docs ancestor", blocked: "docs", args: []string{"adr", "create", "Decision"}, want: "reading docs: not a directory"},
+		{name: "create adr path", blocked: filepath.Join("docs", "adr"), args: []string{"adr", "create", "Decision"}, want: "reading docs/adr: not a directory"},
+		{name: "supersede docs ancestor", blocked: "docs", args: []string{"adr", "supersede", "001", "--by", "002"}, want: "reading docs: not a directory"},
+		{name: "supersede adr path", blocked: filepath.Join("docs", "adr"), args: []string{"adr", "supersede", "001", "--by", "002"}, want: "reading docs/adr: not a directory"},
+		{name: "accept docs ancestor", blocked: "docs", args: []string{"adr", "accept", "001"}, want: "reading docs: not a directory"},
+		{name: "accept adr path", blocked: filepath.Join("docs", "adr"), args: []string{"adr", "accept", "001"}, want: "reading docs/adr: not a directory"},
+		{name: "reject adr path", blocked: filepath.Join("docs", "adr"), args: []string{"adr", "reject", "001"}, want: "reading docs/adr: not a directory"},
+		{name: "deprecate adr path", blocked: filepath.Join("docs", "adr"), args: []string{"adr", "deprecate", "001"}, want: "reading docs/adr: not a directory"},
+		{name: "propose adr path", blocked: filepath.Join("docs", "adr"), args: []string{"adr", "propose", "001"}, want: "reading docs/adr: not a directory"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, tt.blocked), "not a directory\n")
+			stdout, stderr, code := runCLI(t, append([]string{"--root", root}, tt.args...)...)
+			if code != 1 {
+				t.Errorf("exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want empty", stdout)
+			}
+			assertContainsAll(t, stderr, tt.want)
+			assertNotContains(t, stderr,
+				"some ADR files could not be parsed and were skipped",
+				`not found`,
+			)
+		})
+	}
+}
+
+func TestADRMutatingCommandsReportUnreadableRecordFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file permissions do not make a file unreadable on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("test relies on filesystem permissions; root bypasses them")
+	}
+	const unreadable = "docs/adr/003-unreadable-decision.md"
+	newRoot := func(t *testing.T) string {
+		t.Helper()
+		root := t.TempDir()
+		if _, stderr, code := runCLI(t, "--root", root, "init"); code != 0 {
+			t.Fatalf("init exit code = %d, stderr = %s", code, stderr)
+		}
+		writeADRFile(t, root, "001-old-decision.md", "---\nstatus: accepted\ndate: 2026-06-01\n---\n# Old Decision\n\nBody.\n")
+		writeADRFile(t, root, "002-new-decision.md", "---\nstatus: accepted\ndate: 2026-06-02\n---\n# New Decision\n\nBody.\n")
+		writeADRFile(t, root, "003-unreadable-decision.md", "---\nstatus: accepted\ndate: 2026-06-03\n---\n# Unreadable Decision\n\nBody.\n")
+		path := filepath.Join(root, filepath.FromSlash(unreadable))
+		if err := os.Chmod(path, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+		return root
+	}
+
+	for _, command := range []string{"accept", "reject", "deprecate", "propose"} {
+		t.Run(command+" requested unreadable record", func(t *testing.T) {
+			root := newRoot(t)
+			stdout, stderr, code := runCLI(t, "--root", root, "adr", command, "003")
+			if code != 1 {
+				t.Errorf("exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want empty", stdout)
+			}
+			assertContainsAll(t, stderr, "error: reading "+unreadable+":")
+			assertNotContains(t, stderr,
+				"warning: reading "+unreadable,
+				"some ADR files could not be parsed and were skipped",
+				`not found`,
+			)
+		})
+	}
+
+	t.Run("supersede requested old record", func(t *testing.T) {
+		root := newRoot(t)
+		stdout, stderr, code := runCLI(t, "--root", root, "adr", "supersede", "003", "--by", "002")
+		if code != 1 {
+			t.Errorf("exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+		}
+		if stdout != "" {
+			t.Errorf("stdout = %q, want empty", stdout)
+		}
+		assertContainsAll(t, stderr, "error: reading "+unreadable+":")
+		assertNotContains(t, stderr,
+			"warning: reading "+unreadable,
+			"some ADR files could not be parsed and were skipped",
+			`not found`,
+		)
+	})
+
+	t.Run("supersede requested replacement", func(t *testing.T) {
+		root := newRoot(t)
+		oldPath := filepath.Join(root, "docs", "adr", "001-old-decision.md")
+		before := mustRead(t, oldPath)
+		stdout, stderr, code := runCLI(t, "--root", root, "adr", "supersede", "001", "--by", "003")
+		if code != 1 {
+			t.Errorf("exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+		}
+		if stdout != "" {
+			t.Errorf("stdout = %q, want empty", stdout)
+		}
+		if after := mustRead(t, oldPath); after != before {
+			t.Errorf("old ADR changed on fatal replacement error:\nbefore: %q\nafter:  %q", before, after)
+		}
+		assertContainsAll(t, stderr, "error: reading "+unreadable+":")
+		assertNotContains(t, stderr,
+			"warning: reading "+unreadable,
+			"some ADR files could not be parsed and were skipped",
+			`not found`,
+		)
+	})
+
+	assertOneUnreadableWarning := func(t *testing.T, stderr string) {
+		t.Helper()
+		assertContainsAll(t, stderr, "warning: reading "+unreadable+":")
+		if got := strings.Count(stderr, "warning: reading "+unreadable+":"); got != 1 {
+			t.Errorf("unreadable warning count = %d, want 1; stderr = %s", got, stderr)
+		}
+		assertNotContains(t, stderr, "some ADR files could not be parsed and were skipped")
+	}
+
+	t.Run("lifecycle warns about unrelated unreadable record", func(t *testing.T) {
+		root := newRoot(t)
+		stdout, stderr, code := runCLI(t, "--root", root, "adr", "deprecate", "001")
+		if code != 0 {
+			t.Errorf("exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+		}
+		assertContainsAll(t, stdout, "001 -> deprecated")
+		assertOneUnreadableWarning(t, stderr)
+	})
+
+	t.Run("supersede warns about unrelated unreadable record", func(t *testing.T) {
+		root := newRoot(t)
+		stdout, stderr, code := runCLI(t, "--root", root, "adr", "supersede", "001", "--by", "002")
+		if code != 0 {
+			t.Errorf("exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+		}
+		assertContainsAll(t, stdout, "001 -> superseded by ADR-002")
+		assertOneUnreadableWarning(t, stderr)
+	})
+
+	t.Run("create warns about unrelated unreadable record", func(t *testing.T) {
+		root := newRoot(t)
+		stdout, stderr, code := runCLI(t, "--root", root, "adr", "create", "Another Decision")
+		if code != 0 {
+			t.Errorf("exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+		}
+		assertContainsAll(t, stdout, "004")
+		assertOneUnreadableWarning(t, stderr)
+	})
+
+	t.Run("unreadable duplicate reports its path over not found", func(t *testing.T) {
+		root := t.TempDir()
+		if _, stderr, code := runCLI(t, "--root", root, "init"); code != 0 {
+			t.Fatalf("init exit code = %d, stderr = %s", code, stderr)
+		}
+		writeADRFile(t, root, "001-a-malformed.md", "---\nstatus: proposed\n# Missing close\n")
+		writeADRFile(t, root, "001-z-unreadable.md", "---\nstatus: proposed\ndate: 2026-06-03\n---\n# Unreadable\n\nBody.\n")
+		path := filepath.Join(root, "docs", "adr", "001-z-unreadable.md")
+		if err := os.Chmod(path, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+
+		_, stderr, code := runCLI(t, "--root", root, "adr", "accept", "001")
+		if code != 1 {
+			t.Errorf("exit code = %d, stderr = %s", code, stderr)
+		}
+		assertContainsAll(t, stderr, "error: reading docs/adr/001-z-unreadable.md:")
+		assertNotContains(t, stderr, `ADR "001" not found`)
+	})
 }
 
 func TestADRStatusCommandsRewriteOnlyFrontMatter(t *testing.T) {
@@ -1036,6 +1232,57 @@ func TestADRCommandsTolerateMalformedRecords(t *testing.T) {
 			t.Errorf("show exit code = %d, stderr = %s", code, stderr)
 		}
 		assertContainsAll(t, stderr, `ADR "002" not found`)
+	})
+}
+
+func TestADRMutatingCommandsTolerateMalformedRecords(t *testing.T) {
+	newRoot := func(t *testing.T) string {
+		t.Helper()
+		root := t.TempDir()
+		if _, stderr, code := runCLI(t, "--root", root, "init"); code != 0 {
+			t.Fatalf("init exit code = %d, stderr = %s", code, stderr)
+		}
+		writeADRFile(t, root, "001-good-decision.md", "---\nstatus: accepted\ndate: 2026-06-01\n---\n# Good Decision\n\nBody.\n")
+		writeADRFile(t, root, "002-bad-decision.md", "---\nstatus: accepted\n# Missing close\n")
+		return root
+	}
+
+	t.Run("lifecycle updates readable record with parse warning", func(t *testing.T) {
+		root := newRoot(t)
+		stdout, stderr, code := runCLI(t, "--root", root, "adr", "deprecate", "001")
+		if code != 0 {
+			t.Errorf("exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+		}
+		assertContainsAll(t, stdout, "001 -> deprecated")
+		assertContainsAll(t, stderr, "warning: some ADR files could not be parsed and were skipped")
+		assertNotContains(t, stderr, "warning: reading docs/adr/002-bad-decision.md")
+	})
+
+	t.Run("create allocates readable record with parse warning", func(t *testing.T) {
+		root := newRoot(t)
+		stdout, stderr, code := runCLI(t, "--root", root, "adr", "create", "Another Decision")
+		if code != 0 {
+			t.Errorf("exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+		}
+		assertContainsAll(t, stdout, "003")
+		assertContainsAll(t, stderr, "warning: some ADR files could not be parsed and were skipped")
+		assertNotContains(t, stderr, "warning: reading docs/adr/002-bad-decision.md")
+	})
+
+	t.Run("requested malformed record is not found", func(t *testing.T) {
+		root := newRoot(t)
+		stdout, stderr, code := runCLI(t, "--root", root, "adr", "accept", "002")
+		if code != 1 {
+			t.Errorf("exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+		}
+		if stdout != "" {
+			t.Errorf("stdout = %q, want empty", stdout)
+		}
+		assertContainsAll(t, stderr,
+			`ADR "002" not found`,
+			"warning: some ADR files could not be parsed and were skipped",
+		)
+		assertNotContains(t, stderr, "warning: reading docs/adr/002-bad-decision.md")
 	})
 }
 

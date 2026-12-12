@@ -30,9 +30,12 @@ func validateADRs(root string, report *validationReport) {
 		rel := relPath(root, adr.Path)
 		switch adr.Kind {
 		case adrKindMalformed:
-			if strings.Contains(adr.ParseError, "does not match filename id") {
+			switch {
+			case adr.readErr != nil:
+				report.addError("adr_malformed", rel, adrReadError(root, adr).Error())
+			case strings.Contains(adr.ParseError, "does not match filename id"):
 				report.addError("adr_id_mismatch", rel, adr.ParseError)
-			} else {
+			default:
 				report.addError("adr_malformed", rel, adr.ParseError)
 			}
 			continue

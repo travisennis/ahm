@@ -267,9 +267,11 @@ func (a *app) adrCreateParsed(parsed adrCreateArgs) error {
 
 func (a *app) adrCreateParsedLocked(parsed adrCreateArgs, body string) error {
 	defer a.emitWarnings()
-	if _, err := collectADRs(a.opts.root); err != nil {
-		a.addWarning("some ADR files could not be parsed and were skipped")
+	adrs, err := a.collectADRsForCommand()
+	if err != nil {
+		return err
 	}
+	a.warnADRCollectionIssues(adrs, "")
 	alloc, err := allocateADRID(a.opts.root, parsed.allWorktrees, parsed.min)
 	for _, warning := range alloc.Warnings {
 		a.addWarning("%s", warning)
@@ -310,7 +312,7 @@ func (a *app) adrCreateParsedLocked(parsed adrCreateArgs, body string) error {
 	if err := writeOwned(paths, path, []byte(renderADR(record))); err != nil {
 		return err
 	}
-	if err := a.writeIndexes(); err != nil {
+	if err := a.writeIndexesAfterADRMutation(); err != nil {
 		return err
 	}
 	fmt.Fprintln(a.out, id)
@@ -391,10 +393,10 @@ func (a *app) adrAllocationConflictPath(alloc adrAllocation) string {
 	return filepath.ToSlash(alloc.ConflictPath)
 }
 
-// collectDisplayADRs reads ADRs for a read-only display command. A directory
-// read failure is returned because it hides every record; malformed and
-// unreadable individual records stay in the result for the command to report.
-func (a *app) collectDisplayADRs() ([]ADR, error) {
+// collectADRsForCommand reads ADRs for a command. A directory read failure is
+// returned because it hides every record; malformed and unreadable individual
+// records stay in the result for the command to report.
+func (a *app) collectADRsForCommand() ([]ADR, error) {
 	adrs, readErr, _ := collectADRsDetailed(a.opts.root)
 	if readErr != nil {
 		return nil, readErr
@@ -402,7 +404,25 @@ func (a *app) collectDisplayADRs() ([]ADR, error) {
 	return adrs, nil
 }
 
-// warnADRCollectionIssues reports records that could not be displayed. An
+// resolveADRForCommand resolves a command target and turns an unreadable
+// matching record into its path error instead of a not-found error. On failure
+// it also reports every unrelated collection issue, skipping only the record
+// whose path error becomes the command's fatal error.
+func (a *app) resolveADRForCommand(pattern string, adrs []ADR) (ADR, error) {
+	adr, resolveErr := resolveADR(pattern, filterReadableADRs(adrs))
+	if resolveErr == nil {
+		return adr, nil
+	}
+	skipPath := ""
+	if failed, ok := matchADR(pattern, filterUnreadableADRs(adrs)); ok {
+		skipPath = failed.Path
+		resolveErr = adrReadError(a.opts.root, failed)
+	}
+	a.warnADRCollectionIssues(adrs, skipPath)
+	return ADR{}, resolveErr
+}
+
+// warnADRCollectionIssues reports records a command could not use. An
 // unreadable file names its path and error; a malformed record keeps the
 // existing parse warning. skipPath suppresses the record the command is about
 // to report as its fatal error.
@@ -425,13 +445,9 @@ func (a *app) warnADRCollectionIssues(adrs []ADR, skipPath string) {
 	}
 }
 
-func adrReadError(root string, adr ADR) error {
-	return fmt.Errorf("reading %s: %w", relPath(root, adr.Path), adr.readErr)
-}
-
 func (a *app) adrList(statuses []string) error {
 	defer a.emitWarnings()
-	adrs, err := a.collectDisplayADRs()
+	adrs, err := a.collectADRsForCommand()
 	if err != nil {
 		return err
 	}
@@ -452,21 +468,15 @@ func (a *app) adrList(statuses []string) error {
 
 func (a *app) adrShow(id string) error {
 	defer a.emitWarnings()
-	adrs, err := a.collectDisplayADRs()
+	adrs, err := a.collectADRsForCommand()
 	if err != nil {
 		return err
 	}
-	adr, resolveErr := resolveADR(id, filterReadableADRs(adrs))
-	if resolveErr != nil {
-		if failed, ok := matchADR(id, adrs); ok && failed.readErr != nil {
-			a.warnADRCollectionIssues(adrs, failed.Path)
-			return adrReadError(a.opts.root, failed)
-		}
+	adr, err := a.resolveADRForCommand(id, adrs)
+	if err != nil {
+		return err
 	}
 	a.warnADRCollectionIssues(adrs, "")
-	if resolveErr != nil {
-		return resolveErr
-	}
 	if a.opts.json || a.opts.plain {
 		return a.emit(adr)
 	}
@@ -517,7 +527,7 @@ func (a *app) adrSetStatusLocked(id string, status string) error {
 	}); err != nil {
 		return err
 	}
-	if err := a.writeIndexes(); err != nil {
+	if err := a.writeIndexesAfterADRMutation(); err != nil {
 		return err
 	}
 	fmt.Fprintf(a.out, "%s -> %s\n", adr.ID, status)
@@ -537,19 +547,19 @@ func (a *app) adrSupersedeLocked(oldID string, newID string) error {
 	if newID == "" {
 		return usageError("adr supersede requires --by\n  ahm adr supersede <old-id> --by <new-id>")
 	}
-	adrs, err := collectADRs(a.opts.root)
-	if err != nil {
-		a.addWarning("some ADR files could not be parsed and were skipped")
-	}
-	readable := filterReadableADRs(adrs)
-	oldADR, err := resolveADR(oldID, readable)
+	adrs, err := a.collectADRsForCommand()
 	if err != nil {
 		return err
 	}
-	newADR, err := resolveADR(newID, readable)
+	oldADR, err := a.resolveADRForCommand(oldID, adrs)
 	if err != nil {
 		return err
 	}
+	newADR, err := a.resolveADRForCommand(newID, adrs)
+	if err != nil {
+		return err
+	}
+	a.warnADRCollectionIssues(adrs, "")
 	if oldADR.ID == newADR.ID {
 		return usageError("adr supersede cannot supersede an ADR with itself")
 	}
@@ -587,7 +597,7 @@ func (a *app) adrSupersedeLocked(oldID string, newID string) error {
 	}); err != nil {
 		return err
 	}
-	if err := a.writeIndexes(); err != nil {
+	if err := a.writeIndexesAfterADRMutation(); err != nil {
 		return err
 	}
 	fmt.Fprintf(a.out, "%s -> %s\n", oldADR.ID, nextStatus)
@@ -595,14 +605,15 @@ func (a *app) adrSupersedeLocked(oldID string, newID string) error {
 }
 
 func (a *app) resolveMutableADR(id string) (ADR, error) {
-	adrs, err := collectADRs(a.opts.root)
-	if err != nil {
-		a.addWarning("some ADR files could not be parsed and were skipped")
-	}
-	adr, err := resolveADR(id, filterReadableADRs(adrs))
+	adrs, err := a.collectADRsForCommand()
 	if err != nil {
 		return ADR{}, err
 	}
+	adr, err := a.resolveADRForCommand(id, adrs)
+	if err != nil {
+		return ADR{}, err
+	}
+	a.warnADRCollectionIssues(adrs, "")
 	if adr.Kind != adrKindMADR {
 		return ADR{}, fmt.Errorf("ADR %s is not a MADR record", adr.ID)
 	}
@@ -688,6 +699,16 @@ func filterReadableADRs(adrs []ADR) []ADR {
 			continue
 		}
 		out = append(out, adr)
+	}
+	return out
+}
+
+func filterUnreadableADRs(adrs []ADR) []ADR {
+	out := make([]ADR, 0, len(adrs))
+	for _, adr := range adrs {
+		if adr.readErr != nil {
+			out = append(out, adr)
+		}
 	}
 	return out
 }

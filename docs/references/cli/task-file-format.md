@@ -140,7 +140,7 @@ Finding codes:
 | `task_acceptance_missing` | A completed task is missing an acceptance section. |
 | `task_acceptance_placeholder` | A completed task acceptance section still contains the seeded `- [ ] TODO` placeholder. |
 | `task_acceptance_unchecked` | A completed task acceptance section contains unchecked `- [ ]` or `* [ ]` items. |
-| `adr_malformed` | An ADR file could not be parsed. |
+| `adr_malformed` | An ADR file could not be parsed or read. |
 | `adr_id_mismatch` | An ADR metadata `id` value does not match the numeric filename prefix. |
 | `adr_duplicate_id` | Multiple ADR files use the same numeric ADR ID. |
 | `adr_invalid_status` | A MADR-profile ADR has a status outside `proposed`, `accepted`, `rejected`, `deprecated`, or `superseded by ADR-NNN`. |

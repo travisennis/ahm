@@ -124,6 +124,10 @@ Creates a new MADR-profile ADR under `docs/adr/` and regenerates indexes.
   three-digit number.
 - Allocation fails rather than writing a four-digit filename when the next ID
   would exceed `999`.
+- An unreadable `docs/adr` directory, or a non-directory component at or above
+  it, exits 1 with the path error. An individual record that cannot be read
+  warns with its path error and does not block allocation; unreadable and
+  malformed records are excluded from the generated index.
 - `--dry-run` prints the target path and ID without creating or writing. The
   printed ID follows the same allocation as a real create, and the same
   validation and conflict checks run first, so a conflicting preview exits 1.
@@ -180,8 +184,9 @@ Shows one ADR. ID resolution: `9`, `009`, or `009-madr-adr-management`.
 - `--json` / `--plain` prints the parsed ADR record.
 - An unreadable ADR directory, or a non-directory component at or above it,
   exits 1 with the path error. If the requested record file cannot be read,
-  its path error exits 1; an unreadable other record warns. A malformed record
-  warns; a valid requested record is still shown.
+  its path error exits 1; an unreadable other record warns. Malformed records
+  warn and are skipped, so a malformed requested record reports a not-found
+  error (`ADR "<id>" not found`).
 
 ### `adr accept|reject|deprecate|propose <id>`
 
@@ -192,6 +197,11 @@ Sets the ADR status, updates `date:` to today, regenerates indexes.
 - Idempotent on already-matching status (reports `<id> already <status>`).
 - Refuses transitions that violate MADR lifecycle rules (e.g., accepting an
   already-rejected ADR).
+- An unreadable ADR directory, or a non-directory component at or above it,
+  exits 1 with the path error. If the requested record file cannot be read,
+  its path error exits 1; an unreadable other record warns. A malformed
+  unrelated record warns and is skipped; a malformed requested record reports
+  a not-found error (`ADR "<id>" not found`).
 - `--dry-run` prints the target and new status without writing.
 
 ### `adr supersede <old-id> --by <new-id>`
@@ -205,6 +215,11 @@ and cross-references the replacement. Regenerates indexes.
 - Both ADRs must be MADR-profile records, the replacement must be `accepted`,
   and the old ADR must be `accepted` or already superseded by that same
   replacement. An ADR cannot supersede itself.
+- An unreadable ADR directory, or a non-directory component at or above it,
+  exits 1 with the path error. If either requested record file cannot be read,
+  its path error exits 1; an unreadable other record warns. A malformed
+  unrelated record warns and is skipped; a malformed requested record reports
+  a not-found error (`ADR "<id>" not found`).
 - `--dry-run` prints the target and new status without writing.
 
 ### `prime`

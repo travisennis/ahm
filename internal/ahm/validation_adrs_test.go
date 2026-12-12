@@ -2,6 +2,9 @@ package ahm
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -40,6 +43,41 @@ func TestValidateADRsReportsFindings(t *testing.T) {
 	if !hasFinding(report.Warnings, "adr_legacy_format") {
 		t.Errorf("missing adr_legacy_format warning: %#v", report.Warnings)
 	}
+}
+
+func TestValidateADRsReportsUnreadablePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file permissions do not make a file unreadable on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("test relies on filesystem permissions; root bypasses them")
+	}
+	root := t.TempDir()
+	const name = "001-unreadable-decision.md"
+	writeADRFile(t, root, name, "---\nstatus: accepted\ndate: 2026-06-01\n---\n# Unreadable Decision\n\nBody.\n")
+	path := filepath.Join(root, "docs", "adr", name)
+	if err := os.Chmod(path, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+
+	report := validationReport{OK: true, Errors: []validationFinding{}, Warnings: []validationFinding{}, Info: []validationFinding{}}
+	validateADRs(root, &report)
+
+	var found *validationFinding
+	for i := range report.Errors {
+		if report.Errors[i].Code == "adr_malformed" {
+			found = &report.Errors[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("missing adr_malformed finding: %#v", report.Errors)
+	}
+	if found.Path != "docs/adr/"+name {
+		t.Errorf("finding path = %q, want %q", found.Path, "docs/adr/"+name)
+	}
+	assertContainsAll(t, found.Message, "reading docs/adr/"+name+":", "permission denied")
 }
 
 func TestStatusAndDoctorReportLegacyADRsWithoutFailing(t *testing.T) {
