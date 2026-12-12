@@ -165,6 +165,10 @@ Lists ADRs parsed from `docs/adr/`.
   or repeated flags). Case-insensitive. Prefix matching: `--status superseded`
   matches `superseded by ADR-009`.
 - `--json` emits `id`, `title`, `status`, `date`. `--plain` emits compact JSON.
+- An unreadable `docs/adr` directory, or a non-directory component at or above
+  it, exits 1 with the path error. An individual record that cannot be read
+  warns with its path error and is skipped; a malformed record also warns and
+  is skipped.
 
 ### `adr show <id>`
 
@@ -174,6 +178,10 @@ Shows one ADR. ID resolution: `9`, `009`, or `009-madr-adr-management`.
 
 - Default prints the raw Markdown file.
 - `--json` / `--plain` prints the parsed ADR record.
+- An unreadable ADR directory, or a non-directory component at or above it,
+  exits 1 with the path error. If the requested record file cannot be read,
+  its path error exits 1; an unreadable other record warns. A malformed record
+  warns; a valid requested record is still shown.
 
 ### `adr accept|reject|deprecate|propose <id>`
 

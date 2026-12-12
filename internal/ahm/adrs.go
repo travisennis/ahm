@@ -34,6 +34,7 @@ type ADR struct {
 	Body           string
 	Kind           string
 	ParseError     string
+	readErr        error // set when the file could not be read; Kind is malformed
 }
 
 // adrFilePaths collects the ADR markdown paths under root. It walks the ADR
@@ -87,14 +88,33 @@ func adrFilePaths(root string) ([]string, error) {
 }
 
 func collectADRs(root string) ([]ADR, error) {
+	adrs, readErr, parseErr := collectADRsDetailed(root)
+	if readErr != nil {
+		return nil, readErr
+	}
+	return adrs, parseErr
+}
+
+// collectADRsDetailed separates a directory-read failure from per-record
+// read and parse errors. Display commands return a directory failure, but warn
+// about individual unreadable or malformed records and use the records they
+// could read.
+func collectADRsDetailed(root string) (adrs []ADR, readErr error, parseErr error) {
 	files, err := adrFilePaths(root)
 	if err != nil {
-		return nil, err
+		return nil, err, nil
 	}
-	var adrs []ADR
 	var errs []error
 	for _, path := range files {
-		adr, err := parseADR(path)
+		data, err := readWorkflowFile(path)
+		if err != nil {
+			adr := malformedADR(path, err)
+			adr.readErr = err
+			adrs = append(adrs, adr)
+			errs = append(errs, fmt.Errorf("%s: %w", relPath(root, path), err))
+			continue
+		}
+		adr, err := parseADRFromData(data, path)
 		if err != nil {
 			adr = malformedADR(path, err)
 			errs = append(errs, fmt.Errorf("%s: %w", relPath(root, path), err))
@@ -107,10 +127,7 @@ func collectADRs(root string) ([]ADR, error) {
 		}
 		return adrs[i].Slug < adrs[j].Slug
 	})
-	if len(errs) > 0 {
-		return adrs, errors.Join(errs...)
-	}
-	return adrs, nil
+	return adrs, nil, errors.Join(errs...)
 }
 
 func parseADR(path string) (ADR, error) {
@@ -238,19 +255,26 @@ func renderADR(adr ADR) string {
 	return b.String()
 }
 
-func resolveADR(pattern string, adrs []ADR) (ADR, error) {
+func matchADR(pattern string, adrs []ADR) (ADR, bool) {
 	normalized, ok := normalizeADRRef(pattern)
 	if ok {
 		for _, adr := range adrs {
 			if adrRef(adr) == normalized || adr.ID == normalized {
-				return adr, nil
+				return adr, true
 			}
 		}
 	}
 	for _, adr := range adrs {
 		if adr.ID == pattern || adrRef(adr) == pattern {
-			return adr, nil
+			return adr, true
 		}
+	}
+	return ADR{}, false
+}
+
+func resolveADR(pattern string, adrs []ADR) (ADR, error) {
+	if adr, ok := matchADR(pattern, adrs); ok {
+		return adr, nil
 	}
 	return ADR{}, fmt.Errorf("ADR %q not found", pattern)
 }

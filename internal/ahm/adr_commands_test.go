@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -718,6 +719,99 @@ func TestADRShowOutputModes(t *testing.T) {
 			t.Errorf("show exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
 		}
 		assertContainsAll(t, stdout, `"ID": "009"`, `"Title": "MADR ADR Management"`, `"Status": "accepted"`)
+	})
+}
+
+func TestADRListAndShowReportUnreadablePath(t *testing.T) {
+	tests := []struct {
+		name    string
+		blocked string
+		args    []string
+		want    string
+	}{
+		{name: "list docs ancestor", blocked: "docs", args: []string{"adr", "list"}, want: "reading docs: not a directory"},
+		{name: "list json docs ancestor", blocked: "docs", args: []string{"--json", "adr", "list"}, want: "reading docs: not a directory"},
+		{name: "list adr path", blocked: filepath.Join("docs", "adr"), args: []string{"adr", "list"}, want: "reading docs/adr: not a directory"},
+		{name: "show docs ancestor", blocked: "docs", args: []string{"adr", "show", "001"}, want: "reading docs: not a directory"},
+		{name: "show json docs ancestor", blocked: "docs", args: []string{"--json", "adr", "show", "001"}, want: "reading docs: not a directory"},
+		{name: "show adr path", blocked: filepath.Join("docs", "adr"), args: []string{"adr", "show", "001"}, want: "reading docs/adr: not a directory"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, tt.blocked), "not a directory\n")
+			stdout, stderr, code := runCLI(t, append([]string{"--root", root}, tt.args...)...)
+			if code != 1 {
+				t.Errorf("exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q, want empty", stdout)
+			}
+			assertContainsAll(t, stderr, tt.want)
+			assertNotContains(t, stderr, "some ADR files could not be parsed and were skipped")
+		})
+	}
+}
+
+func TestADRListAndShowReportUnreadableRecordFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("file permissions do not make a file unreadable on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("test relies on filesystem permissions; root bypasses them")
+	}
+	root := t.TempDir()
+	writeADRFile(t, root, "001-good-decision.md", "---\nstatus: accepted\ndate: 2026-06-01\n---\n# Good Decision\n\nBody.\n")
+	writeADRFile(t, root, "002-unreadable-decision.md", "---\nstatus: proposed\ndate: 2026-06-02\n---\n# Unreadable Decision\n\nBody.\n")
+	writeADRFile(t, root, "003-also-unreadable.md", "---\nstatus: proposed\ndate: 2026-06-03\n---\n# Also Unreadable\n\nBody.\n")
+	for _, name := range []string{"002-unreadable-decision.md", "003-also-unreadable.md"} {
+		path := filepath.Join(root, "docs", "adr", name)
+		if err := os.Chmod(path, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+	}
+
+	t.Run("list warns with the path error", func(t *testing.T) {
+		stdout, stderr, code := runCLI(t, "--root", root, "adr", "list")
+		if code != 0 {
+			t.Errorf("exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+		}
+		assertContainsAll(t, stdout, "001 [accepted] 2026-06-01 Good Decision")
+		assertContainsAll(t, stderr,
+			"warning: reading docs/adr/002-unreadable-decision.md:",
+			"warning: reading docs/adr/003-also-unreadable.md:",
+		)
+		assertNotContains(t, stderr, "some ADR files could not be parsed and were skipped")
+	})
+
+	t.Run("show valid record warns with the path error", func(t *testing.T) {
+		stdout, stderr, code := runCLI(t, "--root", root, "adr", "show", "001")
+		if code != 0 {
+			t.Errorf("exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+		}
+		assertContainsAll(t, stdout, "# Good Decision")
+		assertContainsAll(t, stderr, "warning: reading docs/adr/002-unreadable-decision.md:")
+		assertNotContains(t, stderr, "some ADR files could not be parsed and were skipped")
+	})
+
+	t.Run("show unreadable record returns the path error", func(t *testing.T) {
+		stdout, stderr, code := runCLI(t, "--root", root, "adr", "show", "002")
+		if code != 1 {
+			t.Errorf("exit code = %d, stdout = %s, stderr = %s", code, stdout, stderr)
+		}
+		if stdout != "" {
+			t.Errorf("stdout = %q, want empty", stdout)
+		}
+		assertContainsAll(t, stderr,
+			"warning: reading docs/adr/003-also-unreadable.md:",
+			"error: reading docs/adr/002-unreadable-decision.md:",
+		)
+		assertNotContains(t, stderr,
+			"warning: reading docs/adr/002-unreadable-decision.md",
+			"some ADR files could not be parsed and were skipped",
+			`ADR "002" not found`,
+		)
 	})
 }
 

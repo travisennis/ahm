@@ -391,12 +391,51 @@ func (a *app) adrAllocationConflictPath(alloc adrAllocation) string {
 	return filepath.ToSlash(alloc.ConflictPath)
 }
 
-func (a *app) adrList(statuses []string) error {
-	defer a.emitWarnings()
-	adrs, err := collectADRs(a.opts.root)
-	if err != nil {
+// collectDisplayADRs reads ADRs for a read-only display command. A directory
+// read failure is returned because it hides every record; malformed and
+// unreadable individual records stay in the result for the command to report.
+func (a *app) collectDisplayADRs() ([]ADR, error) {
+	adrs, readErr, _ := collectADRsDetailed(a.opts.root)
+	if readErr != nil {
+		return nil, readErr
+	}
+	return adrs, nil
+}
+
+// warnADRCollectionIssues reports records that could not be displayed. An
+// unreadable file names its path and error; a malformed record keeps the
+// existing parse warning. skipPath suppresses the record the command is about
+// to report as its fatal error.
+func (a *app) warnADRCollectionIssues(adrs []ADR, skipPath string) {
+	parseFailed := false
+	for _, adr := range adrs {
+		if skipPath != "" && adr.Path == skipPath {
+			continue
+		}
+		if adr.readErr != nil {
+			a.addWarning("%v", adrReadError(a.opts.root, adr))
+			continue
+		}
+		if adr.Kind == adrKindMalformed {
+			parseFailed = true
+		}
+	}
+	if parseFailed {
 		a.addWarning("some ADR files could not be parsed and were skipped")
 	}
+}
+
+func adrReadError(root string, adr ADR) error {
+	return fmt.Errorf("reading %s: %w", relPath(root, adr.Path), adr.readErr)
+}
+
+func (a *app) adrList(statuses []string) error {
+	defer a.emitWarnings()
+	adrs, err := a.collectDisplayADRs()
+	if err != nil {
+		return err
+	}
+	a.warnADRCollectionIssues(adrs, "")
 	filtered := filterReadableADRs(adrs)
 	if len(statuses) > 0 {
 		filtered = filterADRsByStatus(filtered, statuses)
@@ -413,20 +452,27 @@ func (a *app) adrList(statuses []string) error {
 
 func (a *app) adrShow(id string) error {
 	defer a.emitWarnings()
-	adrs, err := collectADRs(a.opts.root)
-	if err != nil {
-		a.addWarning("some ADR files could not be parsed and were skipped")
-	}
-	adr, err := resolveADR(id, filterReadableADRs(adrs))
+	adrs, err := a.collectDisplayADRs()
 	if err != nil {
 		return err
+	}
+	adr, resolveErr := resolveADR(id, filterReadableADRs(adrs))
+	if resolveErr != nil {
+		if failed, ok := matchADR(id, adrs); ok && failed.readErr != nil {
+			a.warnADRCollectionIssues(adrs, failed.Path)
+			return adrReadError(a.opts.root, failed)
+		}
+	}
+	a.warnADRCollectionIssues(adrs, "")
+	if resolveErr != nil {
+		return resolveErr
 	}
 	if a.opts.json || a.opts.plain {
 		return a.emit(adr)
 	}
 	data, err := os.ReadFile(adr.Path)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading %s: %w", relPath(a.opts.root, adr.Path), err)
 	}
 	_, err = a.out.Write(data)
 	return err
