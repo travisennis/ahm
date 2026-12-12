@@ -44,6 +44,15 @@ temporary directory has several spellings: macOS makes `/var` a symlink to
 short name. `t.TempDir` and `os.Getwd` do not agree on which spelling they
 return, so a literal comparison would call a temporary path external.
 
+## CLI Smoke Test
+
+`just smoke-adr-unreadable` builds the current checkout and exercises every
+mutating ADR command against an unreadable record. The script sets both
+`AHM_HOME` and `HOME` to temporary directories, so a regression cannot reach
+the caller's store. It requires a non-root POSIX user because `chmod 000` must
+block reads. Set `AHM_BIN` to test an existing binary, or `AHM_SMOKE_KEEP=1` to
+retain the fixture instead of deleting it.
+
 ## Writing A Test That Stays Inside The Sandbox
 
 - Build fixtures with `t.TempDir()`: `projectRoot`, `setupAhmRepo`,

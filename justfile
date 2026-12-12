@@ -61,6 +61,11 @@ build:
 test:
     go test ./...
 
+# Exercise every mutating ADR command against an unreadable record in an
+# isolated AHM_HOME. Requires a non-root POSIX user.
+smoke-adr-unreadable:
+    ./scripts/smoke-adr-unreadable.sh
+
 # Check the documented CLI command, flag, and alias inventories against the
 # Cobra command tree. Part of `just test`; run it after changing CLI wiring.
 cli-parity:
